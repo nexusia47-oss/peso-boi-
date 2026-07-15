@@ -1,0 +1,48 @@
+# Configuração central do sistema de pesagem de bois por visão computacional.
+# Ajuste os valores abaixo para o seu ambiente antes de rodar main.py ou os tools/.
+
+cameras:
+  lateral:
+    rtsp_url: "rtsp://${CAM_LATERAL_USER}:${CAM_LATERAL_PASS}@${CAM_LATERAL_HOST}:554/Streaming/Channels/101"
+  superior:
+    rtsp_url: "rtsp://${CAM_SUPERIOR_USER}:${CAM_SUPERIOR_PASS}@${CAM_SUPERIOR_HOST}:554/Streaming/Channels/101"
+
+# Fatores de calibração (cm reais por pixel). Gerados pelo tools/calibrate.py.
+calibration:
+  lateral:
+    cm_per_px_x: 0.25
+    cm_per_px_y: 0.25
+  superior:
+    cm_per_px_x: 0.25
+    cm_per_px_y: 0.25
+
+model:
+  # Pesos do YOLOv8-seg treinado para detectar/segmentar o boi.
+  # Enquanto não houver modelo treinado, o sistema usa um fallback
+  # de segmentação por threshold (ver src/segmentation.py).
+  segmentation_weights: "models/yolov8-boi-seg.pt"
+  animal_class_name: "boi"
+  weight_regressor: "models/modelo_peso_boi.json"
+
+# Critério para considerar que o animal está parado/posicionado
+# e disparar o cálculo de peso (evita medir em movimento/borrado).
+stability:
+  frames_required: 10
+  max_centroid_shift_px: 5
+
+# Para onde o peso calculado é enviado. Como o processamento roda na nuvem
+# (VPS), o modo "serial" só faz sentido se este processo rodar fisicamente
+# na fazenda com um Arduino no USB — não é o caso do deploy em nuvem. Use
+# "http" para notificar o sistema/painel da fazenda via webhook.
+output:
+  mode: "http"  # "http" ou "serial" (serial exige execução local, não na VPS)
+  http:
+    endpoint: "${OUTPUT_ENDPOINT}"
+    timeout_s: 3
+  serial:
+    port: "/dev/ttyUSB0"
+    baudrate: 9600
+
+dataset:
+  csv_path: "data/dataset_pesagem.csv"
+  images_dir: "data/imagens"
