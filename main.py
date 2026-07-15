@@ -4,6 +4,8 @@ parado/posicionado, calcula o peso e envia o resultado (HTTP ou serial).
 Uso:
     python main.py
 """
+import time
+
 from src.config import load_config
 from src.features import medir_vista, montar_vetor_features
 from src.output import WeightOutput
@@ -12,14 +14,30 @@ from src.segmentation import BoiSegmenter
 from src.stability import StabilityTracker
 from src.streaming import SyncedCameraPair
 
+_RECONEXAO_INICIAL_BACKOFF_S = 10
+
+
+def _conectar_cameras(config: dict) -> SyncedCameraPair:
+    """Tenta conectar indefinidamente. Se a câmera estiver fora do ar bem no
+    momento em que o container sobe (ex.: reinício simultâneo, blip de rede),
+    isso evita que o processo inteiro morra e dependa do restart policy do
+    orquestrador (que tem um número limitado de tentativas)."""
+    while True:
+        try:
+            return SyncedCameraPair(
+                config["cameras"]["lateral"]["rtsp_url"],
+                config["cameras"]["superior"]["rtsp_url"],
+            ).start()
+        except RuntimeError as e:
+            print(f"[main] Falha ao conectar nas câmeras ainda na inicialização: {e}")
+            print(f"[main] Tentando de novo em {_RECONEXAO_INICIAL_BACKOFF_S}s...")
+            time.sleep(_RECONEXAO_INICIAL_BACKOFF_S)
+
 
 def main():
     config = load_config()
 
-    cams = SyncedCameraPair(
-        config["cameras"]["lateral"]["rtsp_url"],
-        config["cameras"]["superior"]["rtsp_url"],
-    ).start()
+    cams = _conectar_cameras(config)
 
     segmenter = BoiSegmenter(
         weights_path=config["model"]["segmentation_weights"],
