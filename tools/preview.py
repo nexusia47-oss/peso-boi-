@@ -1,0 +1,82 @@
+"""Pré-visualização rápida de UMA câmera, sem balança e sem gravar dataset.
+
+Útil para testar enquadramento, calibração e segmentação assim que você tiver
+só uma câmera em mãos (antes de ter a segunda e a balança). Mostra ao vivo:
+- A máscara detectada (YOLO ou fallback por threshold) sobreposta em verde.
+- As medidas em cm (usa a calibração de config.yaml para a vista escolhida).
+- O indicador de estabilidade (fluxo óptico).
+
+Uso:
+    python tools/preview.py --view lateral
+    python tools/preview.py --view superior
+"""
+import argparse
+import sys
+from pathlib import Path
+
+import cv2
+
+sys.path.append(str(Path(__file__).resolve().parent.parent))
+from src.config import load_config  # noqa: E402
+from src.features import medir_vista  # noqa: E402
+from src.segmentation import BoiSegmenter  # noqa: E402
+from src.stability import MotionStabilityChecker  # noqa: E402
+from src.streaming import HikvisionStream  # noqa: E402
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    parser.add_argument("--view", choices=["lateral", "superior"], required=True)
+    args = parser.parse_args()
+
+    config = load_config()
+    rtsp_url = config["cameras"][args.view]["rtsp_url"]
+    calib = config["calibration"][args.view]
+
+    cam = HikvisionStream(rtsp_url, name=args.view).start()
+    segmenter = BoiSegmenter(
+        weights_path=config["model"]["segmentation_weights"],
+        class_name=config["model"]["animal_class_name"],
+    )
+    estabilidade = MotionStabilityChecker()
+
+    print("Pré-visualização (sem gravação). Pressione 'q' para sair.")
+
+    try:
+        while True:
+            ret, frame = cam.read()
+            if not ret or frame is None:
+                continue
+
+            estavel = estabilidade.is_stable(frame)
+            mask = segmenter.segment(frame)
+            display = frame.copy()
+
+            if mask is not None:
+                overlay = display.copy()
+                overlay[mask > 0] = (0, 255, 0)
+                display = cv2.addWeighted(overlay, 0.35, display, 0.65, 0)
+
+                medidas = medir_vista(mask, calib["cm_per_px_x"], calib["cm_per_px_y"])
+                if medidas is not None:
+                    texto = (
+                        f"L={medidas.largura_cm:.1f}cm  "
+                        f"A={medidas.altura_cm:.1f}cm  "
+                        f"Area={medidas.area_cm2 / 10000:.2f}m2"
+                    )
+                    cv2.putText(display, texto, (10, 60), cv2.FONT_HERSHEY_SIMPLEX, 0.6, (255, 255, 0), 2)
+
+            status_txt = "ESTAVEL" if estavel else "MOVIMENTO"
+            cor = (0, 255, 0) if estavel else (0, 0, 255)
+            cv2.putText(display, status_txt, (10, 30), cv2.FONT_HERSHEY_SIMPLEX, 0.7, cor, 2)
+
+            cv2.imshow(f"Preview - {args.view}", display)
+            if cv2.waitKey(1) & 0xFF == ord("q"):
+                break
+    finally:
+        cam.stop()
+        cv2.destroyAllWindows()
+
+
+if __name__ == "__main__":
+    main()
