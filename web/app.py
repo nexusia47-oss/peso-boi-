@@ -1,0 +1,151 @@
+"""Painel web: câmeras ao vivo, configuração e histórico de pesagens.
+
+Uso:
+    uvicorn web.app:app --host 0.0.0.0 --port 8000
+
+Depois acesse http://<ip-do-notebook>:8000 — também dá pra abrir do celular
+na mesma rede local (Wi-Fi/roteador do teste de bancada).
+"""
+import sys
+import time
+from pathlib import Path
+
+from fastapi import FastAPI, HTTPException
+from fastapi.responses import FileResponse, JSONResponse, StreamingResponse
+from pydantic import BaseModel
+
+sys.path.append(str(Path(__file__).resolve().parent.parent))
+from src.calibration import calcular_cm_por_px  # noqa: E402
+from web.state import PainelState  # noqa: E402
+
+app = FastAPI(title="Peso Boi - Painel")
+_estado: PainelState | None = None
+
+_INDEX_HTML = Path(__file__).parent / "static" / "index.html"
+
+
+def get_estado() -> PainelState:
+    if _estado is None:
+        raise HTTPException(status_code=503, detail="Painel ainda inicializando, tente de novo em instantes.")
+    return _estado
+
+
+@app.on_event("startup")
+def _iniciar():
+    global _estado
+    _estado = PainelState()
+
+
+@app.on_event("shutdown")
+def _parar():
+    if _estado is not None:
+        _estado.parar()
+
+
+@app.get("/")
+def pagina_inicial():
+    return FileResponse(_INDEX_HTML)
+
+
+def _mjpeg(obter_jpeg):
+    while True:
+        jpeg = obter_jpeg()
+        if jpeg is not None:
+            yield (
+                b"--frame\r\n"
+                b"Content-Type: image/jpeg\r\n\r\n" + jpeg + b"\r\n"
+            )
+        time.sleep(0.03)
+
+
+@app.get("/stream/lateral")
+def stream_lateral():
+    estado = get_estado()
+    return StreamingResponse(_mjpeg(estado.jpeg_lateral), media_type="multipart/x-mixed-replace; boundary=frame")
+
+
+@app.get("/stream/superior")
+def stream_superior():
+    estado = get_estado()
+    return StreamingResponse(_mjpeg(estado.jpeg_superior), media_type="multipart/x-mixed-replace; boundary=frame")
+
+
+@app.get("/api/status")
+def status():
+    return get_estado().status()
+
+
+@app.get("/api/historico")
+def historico(limite: int = 20):
+    return get_estado().historico(limite)
+
+
+@app.get("/api/config")
+def obter_config():
+    return get_estado().configuracao_publica()
+
+
+class CapturaRequest(BaseModel):
+    peso_real_kg: float
+
+
+@app.post("/api/capturar")
+def capturar(req: CapturaRequest):
+    resultado = get_estado().capturar(req.peso_real_kg)
+    if resultado is None:
+        raise HTTPException(
+            status_code=422,
+            detail="Não foi possível segmentar/medir o animal nas duas câmeras. Tente de novo.",
+        )
+    return resultado
+
+
+class CalibracaoRequest(BaseModel):
+    view: str
+    pontos: list[tuple[float, float]]  # [sup-esq, sup-dir, inf-dir, inf-esq], em px da resolução original
+    largura_real_cm: float
+    altura_real_cm: float
+
+
+@app.post("/api/calibrar")
+def calibrar(req: CalibracaoRequest):
+    if req.view not in ("lateral", "superior"):
+        raise HTTPException(status_code=400, detail="view precisa ser 'lateral' ou 'superior'")
+
+    resultado = calcular_cm_por_px(req.pontos, req.largura_real_cm, req.altura_real_cm)
+    if resultado is None:
+        raise HTTPException(
+            status_code=422,
+            detail="Pontos inválidos (distância perto de zero/negativa — confira a ordem dos cliques).",
+        )
+
+    cm_per_px_x, cm_per_px_y = resultado
+    get_estado().atualizar_calibracao(req.view, cm_per_px_x, cm_per_px_y)
+    return {"cm_per_px_x": round(cm_per_px_x, 5), "cm_per_px_y": round(cm_per_px_y, 5)}
+
+
+class CamerasRequest(BaseModel):
+    lateral_host: str | None = None
+    lateral_user: str | None = None
+    lateral_pass: str | None = None
+    superior_host: str | None = None
+    superior_user: str | None = None
+    superior_pass: str | None = None
+
+
+@app.post("/api/cameras")
+def atualizar_cameras(req: CamerasRequest):
+    campos = {
+        "CAM_LATERAL_HOST": req.lateral_host,
+        "CAM_LATERAL_USER": req.lateral_user,
+        "CAM_LATERAL_PASS": req.lateral_pass,
+        "CAM_SUPERIOR_HOST": req.superior_host,
+        "CAM_SUPERIOR_USER": req.superior_user,
+        "CAM_SUPERIOR_PASS": req.superior_pass,
+    }
+    updates = {k: v for k, v in campos.items() if v}  # ignora vazios: mantém valor atual
+    if not updates:
+        raise HTTPException(status_code=400, detail="Nenhum campo preenchido.")
+
+    get_estado().reconectar_cameras(updates)
+    return {"ok": True, "campos_atualizados": list(updates.keys())}

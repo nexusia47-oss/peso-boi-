@@ -1,0 +1,392 @@
+<!doctype html>
+<html lang="pt-br">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Peso Boi - Painel</title>
+<style>
+  :root { color-scheme: dark; }
+  * { box-sizing: border-box; }
+  body {
+    margin: 0; padding: 16px;
+    background: #12161c; color: #e6e9ee;
+    font-family: system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
+  }
+  h1 { font-size: 1.3rem; margin: 0 0 4px; }
+  .subtitulo { color: #8b96a5; font-size: 0.85rem; margin-bottom: 16px; }
+
+  .status-bar {
+    display: flex; gap: 12px; align-items: center; margin-bottom: 16px;
+    flex-wrap: wrap;
+  }
+  .badge {
+    padding: 4px 10px; border-radius: 999px; font-size: 0.8rem; font-weight: 600;
+  }
+  .badge.ok { background: #1e3a2a; color: #4ade80; }
+  .badge.erro { background: #3a1e1e; color: #f87171; }
+  .badge.espera { background: #3a331e; color: #fbbf24; }
+
+  .cameras { display: grid; grid-template-columns: 1fr 1fr; gap: 16px; margin-bottom: 16px; }
+  @media (max-width: 800px) { .cameras { grid-template-columns: 1fr; } }
+
+  .camera-card {
+    background: #1a1f27; border-radius: 10px; padding: 10px;
+    border: 1px solid #262d38;
+  }
+  .camera-card h3 { margin: 0 0 8px; font-size: 0.95rem; color: #c7cdd6; }
+  .camera-wrap { position: relative; width: 100%; background: #000; border-radius: 6px; overflow: hidden; }
+  .camera-wrap img { width: 100%; display: block; }
+  .camera-wrap canvas {
+    position: absolute; top: 0; left: 0; width: 100%; height: 100%;
+    cursor: default;
+  }
+  .camera-wrap canvas.ativo { cursor: crosshair; }
+
+  .painel { display: grid; grid-template-columns: repeat(3, 1fr); gap: 16px; margin-bottom: 16px; }
+  @media (max-width: 900px) { .painel { grid-template-columns: 1fr; } }
+
+  .card {
+    background: #1a1f27; border-radius: 10px; padding: 14px;
+    border: 1px solid #262d38;
+  }
+  .card h3 { margin: 0 0 10px; font-size: 0.95rem; color: #c7cdd6; }
+  .card label { display: block; font-size: 0.78rem; color: #8b96a5; margin: 8px 0 3px; }
+  .card input, .card select {
+    width: 100%; padding: 7px 9px; border-radius: 6px;
+    border: 1px solid #333c48; background: #0f1319; color: #e6e9ee; font-size: 0.85rem;
+  }
+  .card button {
+    margin-top: 12px; width: 100%; padding: 9px; border-radius: 6px; border: none;
+    background: #2563eb; color: white; font-weight: 600; cursor: pointer; font-size: 0.85rem;
+  }
+  .card button:hover { background: #1d4ed8; }
+  .card button.secundario { background: #333c48; }
+  .card button.secundario:hover { background: #3f4a58; }
+  .msg { font-size: 0.78rem; margin-top: 8px; min-height: 1em; }
+  .msg.ok { color: #4ade80; }
+  .msg.erro { color: #f87171; }
+
+  table { width: 100%; border-collapse: collapse; font-size: 0.82rem; }
+  th, td { text-align: left; padding: 6px 8px; border-bottom: 1px solid #262d38; }
+  th { color: #8b96a5; font-weight: 600; }
+  .historico-wrap { background: #1a1f27; border-radius: 10px; padding: 14px; border: 1px solid #262d38; overflow-x: auto; }
+</style>
+</head>
+<body>
+
+<h1>🐂 Peso Boi — Painel</h1>
+<div class="subtitulo">Câmeras ao vivo, configuração e histórico de pesagens</div>
+
+<div class="status-bar">
+  <span id="badge-conexao" class="badge espera">verificando...</span>
+  <span id="badge-estabilidade" class="badge espera">—</span>
+</div>
+
+<div class="cameras">
+  <div class="camera-card">
+    <h3>Lateral</h3>
+    <div class="camera-wrap">
+      <img id="img-lateral" src="/stream/lateral">
+      <canvas id="canvas-lateral"></canvas>
+    </div>
+  </div>
+  <div class="camera-card">
+    <h3>Superior</h3>
+    <div class="camera-wrap">
+      <img id="img-superior" src="/stream/superior">
+      <canvas id="canvas-superior"></canvas>
+    </div>
+  </div>
+</div>
+
+<div class="painel">
+  <div class="card">
+    <h3>📏 Captura</h3>
+    <label>Peso real na balança (kg)</label>
+    <input id="input-peso" type="number" step="0.1" placeholder="ex: 75.5">
+    <button onclick="capturar()">Capturar agora</button>
+    <div id="msg-captura" class="msg"></div>
+  </div>
+
+  <div class="card">
+    <h3>🎯 Calibração</h3>
+    <label>Câmera</label>
+    <select id="select-calib-view">
+      <option value="lateral">Lateral</option>
+      <option value="superior">Superior</option>
+    </select>
+    <label>Largura real do objeto (cm)</label>
+    <input id="input-calib-largura" type="number" step="0.1" placeholder="ex: 21.0">
+    <label>Altura real do objeto (cm)</label>
+    <input id="input-calib-altura" type="number" step="0.1" placeholder="ex: 29.7">
+    <button id="btn-calibrar" onclick="alternarCalibracao()">Iniciar calibração (clique nos 4 cantos)</button>
+    <div id="msg-calib" class="msg"></div>
+  </div>
+
+  <div class="card">
+    <h3>📡 Câmeras</h3>
+    <label>IP/host lateral</label>
+    <input id="cam-lateral-host" type="text" placeholder="deixe vazio p/ manter">
+    <label>Usuário lateral</label>
+    <input id="cam-lateral-user" type="text" placeholder="deixe vazio p/ manter">
+    <label>Senha lateral</label>
+    <input id="cam-lateral-pass" type="password" placeholder="deixe vazio p/ manter">
+    <label>IP/host superior</label>
+    <input id="cam-superior-host" type="text" placeholder="deixe vazio p/ manter">
+    <label>Usuário superior</label>
+    <input id="cam-superior-user" type="text" placeholder="deixe vazio p/ manter">
+    <label>Senha superior</label>
+    <input id="cam-superior-pass" type="password" placeholder="deixe vazio p/ manter">
+    <button class="secundario" onclick="salvarCameras()">Salvar e reconectar</button>
+    <div id="msg-cameras" class="msg"></div>
+  </div>
+</div>
+
+<div class="historico-wrap">
+  <h3 style="margin:0 0 10px;">📋 Histórico de pesagens</h3>
+  <table>
+    <thead>
+      <tr><th>Quando</th><th>Comp. lateral</th><th>Alt. lateral</th><th>Larg. superior</th><th>Peso real (kg)</th></tr>
+    </thead>
+    <tbody id="tabela-historico"><tr><td colspan="5">Carregando...</td></tr></tbody>
+  </table>
+</div>
+
+<script>
+let calibrando = false;
+let calibrandoView = null;
+let pontosCalib = [];
+
+function badge(id, texto, classe) {
+  const el = document.getElementById(id);
+  el.textContent = texto;
+  el.className = "badge " + classe;
+}
+
+async function atualizarStatus() {
+  try {
+    const resp = await fetch('/api/status');
+    const s = await resp.json();
+    if (s.conectado) {
+      badge('badge-conexao', 'Câmeras conectadas', 'ok');
+    } else {
+      badge('badge-conexao', 'Reconectando câmeras...', 'erro');
+    }
+    if (s.estavel) {
+      badge('badge-estabilidade', 'ESTÁVEL — pode capturar', 'ok');
+    } else {
+      badge('badge-estabilidade', 'Aguardando animal parado', 'espera');
+    }
+  } catch (e) {
+    badge('badge-conexao', 'Painel offline', 'erro');
+  }
+}
+
+async function capturar() {
+  const peso = parseFloat(document.getElementById('input-peso').value.replace(',', '.'));
+  const msg = document.getElementById('msg-captura');
+  if (isNaN(peso)) {
+    msg.textContent = 'Digite um peso válido.';
+    msg.className = 'msg erro';
+    return;
+  }
+  msg.textContent = 'Capturando...';
+  msg.className = 'msg';
+  try {
+    const resp = await fetch('/api/capturar', {
+      method: 'POST',
+      headers: {'Content-Type': 'application/json'},
+      body: JSON.stringify({peso_real_kg: peso}),
+    });
+    const dados = await resp.json();
+    if (!resp.ok) {
+      msg.textContent = dados.detail || 'Falha na captura.';
+      msg.className = 'msg erro';
+      return;
+    }
+    msg.textContent = `Registro salvo (peso=${peso} kg).`;
+    msg.className = 'msg ok';
+    document.getElementById('input-peso').value = '';
+    carregarHistorico();
+  } catch (e) {
+    msg.textContent = 'Erro de conexão com o painel.';
+    msg.className = 'msg erro';
+  }
+}
+
+function alternarCalibracao() {
+  const btn = document.getElementById('btn-calibrar');
+  const msg = document.getElementById('msg-calib');
+  if (calibrando) {
+    calibrando = false;
+    pontosCalib = [];
+    document.querySelectorAll('.camera-wrap canvas').forEach(c => {
+      c.classList.remove('ativo');
+      limparCanvas(c);
+    });
+    btn.textContent = 'Iniciar calibração (clique nos 4 cantos)';
+    msg.textContent = 'Calibração cancelada.';
+    msg.className = 'msg';
+    return;
+  }
+  const largura = parseFloat(document.getElementById('input-calib-largura').value.replace(',', '.'));
+  const altura = parseFloat(document.getElementById('input-calib-altura').value.replace(',', '.'));
+  if (isNaN(largura) || isNaN(altura)) {
+    msg.textContent = 'Preencha largura e altura reais do objeto antes.';
+    msg.className = 'msg erro';
+    return;
+  }
+  calibrandoView = document.getElementById('select-calib-view').value;
+  calibrando = true;
+  pontosCalib = [];
+  const canvas = document.getElementById('canvas-' + calibrandoView);
+  canvas.classList.add('ativo');
+  limparCanvas(canvas);
+  btn.textContent = 'Cancelar calibração';
+  msg.textContent = `Clique nos 4 cantos (sup-esq → sup-dir → inf-dir → inf-esq) na câmera ${calibrandoView}.`;
+  msg.className = 'msg';
+}
+
+function limparCanvas(canvas) {
+  const ctx = canvas.getContext('2d');
+  ctx.clearRect(0, 0, canvas.width, canvas.height);
+}
+
+function configurarCanvas(view) {
+  const img = document.getElementById('img-' + view);
+  const canvas = document.getElementById('canvas-' + view);
+
+  canvas.addEventListener('click', async (e) => {
+    if (!calibrando || calibrandoView !== view) return;
+    const rect = canvas.getBoundingClientRect();
+    canvas.width = rect.width;
+    canvas.height = rect.height;
+
+    const xDisp = e.clientX - rect.left;
+    const yDisp = e.clientY - rect.top;
+
+    const escalaX = img.naturalWidth / rect.width;
+    const escalaY = img.naturalHeight / rect.height;
+    const xReal = xDisp * escalaX;
+    const yReal = yDisp * escalaY;
+
+    pontosCalib.push([xReal, yReal]);
+
+    const ctx = canvas.getContext('2d');
+    ctx.fillStyle = '#22c55e';
+    ctx.beginPath();
+    ctx.arc(xDisp, yDisp, 5, 0, 2 * Math.PI);
+    ctx.fill();
+    ctx.fillText(String(pontosCalib.length), xDisp + 8, yDisp);
+
+    if (pontosCalib.length === 4) {
+      await finalizarCalibracao();
+    }
+  });
+}
+
+async function finalizarCalibracao() {
+  const msg = document.getElementById('msg-calib');
+  const largura = parseFloat(document.getElementById('input-calib-largura').value.replace(',', '.'));
+  const altura = parseFloat(document.getElementById('input-calib-altura').value.replace(',', '.'));
+
+  try {
+    const resp = await fetch('/api/calibrar', {
+      method: 'POST',
+      headers: {'Content-Type': 'application/json'},
+      body: JSON.stringify({
+        view: calibrandoView,
+        pontos: pontosCalib,
+        largura_real_cm: largura,
+        altura_real_cm: altura,
+      }),
+    });
+    const dados = await resp.json();
+    if (!resp.ok) {
+      msg.textContent = dados.detail || 'Falha na calibração.';
+      msg.className = 'msg erro';
+    } else {
+      msg.textContent = `Calibrado! cm/px X=${dados.cm_per_px_x}, Y=${dados.cm_per_px_y}`;
+      msg.className = 'msg ok';
+    }
+  } catch (e) {
+    msg.textContent = 'Erro de conexão com o painel.';
+    msg.className = 'msg erro';
+  }
+
+  calibrando = false;
+  pontosCalib = [];
+  document.querySelectorAll('.camera-wrap canvas').forEach(c => {
+    c.classList.remove('ativo');
+    limparCanvas(c);
+  });
+  document.getElementById('btn-calibrar').textContent = 'Iniciar calibração (clique nos 4 cantos)';
+}
+
+async function salvarCameras() {
+  const msg = document.getElementById('msg-cameras');
+  const payload = {
+    lateral_host: document.getElementById('cam-lateral-host').value || null,
+    lateral_user: document.getElementById('cam-lateral-user').value || null,
+    lateral_pass: document.getElementById('cam-lateral-pass').value || null,
+    superior_host: document.getElementById('cam-superior-host').value || null,
+    superior_user: document.getElementById('cam-superior-user').value || null,
+    superior_pass: document.getElementById('cam-superior-pass').value || null,
+  };
+  msg.textContent = 'Salvando e reconectando...';
+  msg.className = 'msg';
+  try {
+    const resp = await fetch('/api/cameras', {
+      method: 'POST',
+      headers: {'Content-Type': 'application/json'},
+      body: JSON.stringify(payload),
+    });
+    const dados = await resp.json();
+    if (!resp.ok) {
+      msg.textContent = dados.detail || 'Falha ao salvar.';
+      msg.className = 'msg erro';
+      return;
+    }
+    msg.textContent = 'Salvo! Reconectando câmeras...';
+    msg.className = 'msg ok';
+    ['cam-lateral-pass', 'cam-superior-pass'].forEach(id => document.getElementById(id).value = '');
+  } catch (e) {
+    msg.textContent = 'Erro de conexão com o painel.';
+    msg.className = 'msg erro';
+  }
+}
+
+async function carregarHistorico() {
+  try {
+    const resp = await fetch('/api/historico?limite=15');
+    const linhas = await resp.json();
+    const corpo = document.getElementById('tabela-historico');
+    if (!linhas.length) {
+      corpo.innerHTML = '<tr><td colspan="5">Nenhuma pesagem registrada ainda.</td></tr>';
+      return;
+    }
+    corpo.innerHTML = linhas.map(l => {
+      const quando = new Date(parseInt(l.timestamp)).toLocaleTimeString('pt-BR');
+      return `<tr>
+        <td>${quando}</td>
+        <td>${parseFloat(l.comp_lateral_cm).toFixed(1)} cm</td>
+        <td>${parseFloat(l.alt_lateral_cm).toFixed(1)} cm</td>
+        <td>${parseFloat(l.larg_superior_cm).toFixed(1)} cm</td>
+        <td><strong>${parseFloat(l.peso_real_kg).toFixed(1)} kg</strong></td>
+      </tr>`;
+    }).join('');
+  } catch (e) {
+    // silencioso: próxima atualização tenta de novo
+  }
+}
+
+configurarCanvas('lateral');
+configurarCanvas('superior');
+
+atualizarStatus();
+carregarHistorico();
+setInterval(atualizarStatus, 1500);
+setInterval(carregarHistorico, 5000);
+</script>
+</body>
+</html>
