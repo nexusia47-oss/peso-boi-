@@ -20,13 +20,25 @@ import cv2
 sys.path.append(str(Path(__file__).resolve().parent.parent))
 from src.config import load_config  # noqa: E402
 
-_pontos: list[tuple[int, int]] = []
+_pontos: list[tuple[int, int]] = []  # sempre em resolução original da câmera
+
+_MAX_LARGURA_EXIBICAO = 1280
+_MAX_ALTURA_EXIBICAO = 720
 
 
-def _on_click(event, x, y, flags, param):
+def _calcular_escala_exibicao(largura: int, altura: int) -> float:
+    """Fator para a janela caber na tela do notebook sem cortar a imagem.
+    Nunca amplia (cap em 1.0) — só reduz imagens grandes (ex.: 3MP/4MP)."""
+    return min(1.0, _MAX_LARGURA_EXIBICAO / largura, _MAX_ALTURA_EXIBICAO / altura)
+
+
+def _on_click(event, x, y, flags, escala):
     if event == cv2.EVENT_LBUTTONDOWN and len(_pontos) < 4:
-        _pontos.append((x, y))
-        print(f"Ponto {len(_pontos)}: ({x}, {y})")
+        # Converte de volta para a resolução original: os cálculos de cm/px
+        # devem usar os pixels reais da câmera, não os da janela reduzida.
+        ponto_real = (int(x / escala), int(y / escala))
+        _pontos.append(ponto_real)
+        print(f"Ponto {len(_pontos)}: {ponto_real} (resolução original)")
 
 
 def main():
@@ -51,15 +63,22 @@ def main():
         print("Não foi possível capturar um frame da câmera.")
         return
 
+    altura_frame, largura_frame = frame.shape[:2]
+    escala = _calcular_escala_exibicao(largura_frame, altura_frame)
+    if escala < 1.0:
+        print(f"Imagem {largura_frame}x{altura_frame} reduzida para exibição ({escala:.2f}x); "
+              "os cliques continuam sendo calculados na resolução original.")
+
     janela = f"Calibracao - {args.view} (clique nos 4 cantos do objeto, 'q' para sair)"
     cv2.namedWindow(janela)
-    cv2.setMouseCallback(janela, _on_click)
+    cv2.setMouseCallback(janela, _on_click, escala)
 
     while True:
-        display = frame.copy()
+        display = cv2.resize(frame, (0, 0), fx=escala, fy=escala) if escala != 1.0 else frame.copy()
         for i, p in enumerate(_pontos):
-            cv2.circle(display, p, 5, (0, 255, 0), -1)
-            cv2.putText(display, str(i + 1), (p[0] + 8, p[1]), cv2.FONT_HERSHEY_SIMPLEX, 0.6, (0, 255, 0), 2)
+            p_exibicao = (int(p[0] * escala), int(p[1] * escala))
+            cv2.circle(display, p_exibicao, 5, (0, 255, 0), -1)
+            cv2.putText(display, str(i + 1), (p_exibicao[0] + 8, p_exibicao[1]), cv2.FONT_HERSHEY_SIMPLEX, 0.6, (0, 255, 0), 2)
         cv2.imshow(janela, display)
 
         key = cv2.waitKey(20) & 0xFF
