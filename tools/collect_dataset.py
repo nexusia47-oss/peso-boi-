@@ -74,9 +74,16 @@ def main():
         while True:
             ok, frame_lat, frame_sup = cams.read()
             if not ok:
+                time.sleep(0.01)  # evita busy-loop consumindo CPU à toa durante reconexão
                 continue
 
-            estavel = estabilidade_lat.is_stable(frame_lat) and estabilidade_sup.is_stable(frame_sup)
+            # Chamadas separadas (não "and" encadeado): is_stable() tem efeito
+            # colateral (atualiza o fluxo óptico interno), e o short-circuit
+            # pularia a atualização da câmera superior sempre que a lateral
+            # estivesse instável, corrompendo a comparação de frames dela.
+            estavel_lat = estabilidade_lat.is_stable(frame_lat)
+            estavel_sup = estabilidade_sup.is_stable(frame_sup)
+            estavel = estavel_lat and estavel_sup
 
             display_lat = frame_lat.copy()
             texto = "ESTAVEL - pode capturar" if estavel else "Movimento detectado, aguarde..."
@@ -126,7 +133,7 @@ def _capturar(frame_lat, frame_sup, segmenter, calib_lat, calib_sup, imagens_dir
         print("Peso inválido, descartando esta captura.")
         return False
 
-    ts = int(time.time())
+    ts = int(time.time() * 1000)  # ms: evita colisão de nome se duas capturas caírem no mesmo segundo
     arq_lat = imagens_dir / f"{ts}_lateral.jpg"
     arq_sup = imagens_dir / f"{ts}_superior.jpg"
     cv2.imwrite(str(arq_lat), frame_lat)

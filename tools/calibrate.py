@@ -57,6 +57,8 @@ def main():
         print(f"Erro ao conectar na câmera '{args.view}'. Verifique a URL RTSP.")
         return
 
+    for _ in range(5):
+        cap.read()  # descarta frames iniciais: RTSP recém-aberto costuma vir defasado
     ret, frame = cap.read()
     cap.release()
     if not ret:
@@ -94,6 +96,14 @@ def main():
     top_left, top_right, bottom_right, bottom_left = _pontos
     largura_px = ((top_right[0] - top_left[0]) + (bottom_right[0] - bottom_left[0])) / 2
     altura_px = ((bottom_left[1] - top_left[1]) + (bottom_right[1] - top_right[1])) / 2
+
+    if largura_px < 1 or altura_px < 1:
+        print(
+            "Pontos inválidos: distância entre os cliques ficou perto de zero ou negativa. "
+            "Provavelmente a ordem não foi sup-esq → sup-dir → inf-dir → inf-esq. "
+            "Rode de novo com cuidado na ordem dos cliques."
+        )
+        return
 
     cm_per_px_x = args.largura_real / largura_px
     cm_per_px_y = args.altura_real / altura_px

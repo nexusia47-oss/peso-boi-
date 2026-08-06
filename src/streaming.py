@@ -100,8 +100,15 @@ class SyncedCameraPair:
     """Conveniência para ler o par lateral/superior em conjunto."""
 
     def __init__(self, lateral_url: str, superior_url: str):
+        # Se a superior falhar ao conectar, precisamos liberar a lateral
+        # (já aberta) antes de propagar o erro — senão o handle de vídeo
+        # fica vazado a cada nova tentativa em main.py._conectar_cameras.
         self.lateral = HikvisionStream(lateral_url, name="lateral")
-        self.superior = HikvisionStream(superior_url, name="superior")
+        try:
+            self.superior = HikvisionStream(superior_url, name="superior")
+        except Exception:
+            self.lateral.stop()
+            raise
 
     def start(self) -> "SyncedCameraPair":
         self.lateral.start()

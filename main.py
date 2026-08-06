@@ -15,6 +15,7 @@ from src.stability import StabilityTracker
 from src.streaming import SyncedCameraPair
 
 _RECONEXAO_INICIAL_BACKOFF_S = 10
+_FALHAS_SEGMENTACAO_PARA_RESETAR = 5
 
 
 def _conectar_cameras(config: dict) -> SyncedCameraPair:
@@ -56,25 +57,33 @@ def main():
 
     print("Sistema de pesagem iniciado. Aguardando animal na caixa...")
 
+    falhas_segmentacao_seguidas = 0
+
     try:
         while True:
             ok, frame_lat, frame_sup = cams.read()
             if not ok:
+                time.sleep(0.01)  # evita busy-loop consumindo CPU à toa durante reconexão
                 continue
 
             mask_lat = segmenter.segment(frame_lat)
             mask_sup = segmenter.segment(frame_sup)
 
-            if mask_lat is None or mask_sup is None:
-                tracker.resetar()
-                continue
-
-            medidas_lat = medir_vista(mask_lat, calib_lat["cm_per_px_x"], calib_lat["cm_per_px_y"])
-            medidas_sup = medir_vista(mask_sup, calib_sup["cm_per_px_x"], calib_sup["cm_per_px_y"])
+            medidas_lat = medir_vista(mask_lat, calib_lat["cm_per_px_x"], calib_lat["cm_per_px_y"]) if mask_lat is not None else None
+            medidas_sup = medir_vista(mask_sup, calib_sup["cm_per_px_x"], calib_sup["cm_per_px_y"]) if mask_sup is not None else None
 
             if medidas_lat is None or medidas_sup is None:
-                tracker.resetar()
+                # Tolera algumas falhas isoladas de segmentação (comuns no
+                # fallback por threshold, com ruído/sombra) sem jogar fora o
+                # progresso de estabilidade acumulado — só reseta de verdade
+                # depois de várias falhas seguidas, sinal de que o animal
+                # realmente saiu do quadro.
+                falhas_segmentacao_seguidas += 1
+                if falhas_segmentacao_seguidas >= _FALHAS_SEGMENTACAO_PARA_RESETAR:
+                    tracker.resetar()
                 continue
+
+            falhas_segmentacao_seguidas = 0
 
             deve_medir = tracker.atualizar(medidas_lat.centroide_px)
             if not deve_medir:

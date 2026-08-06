@@ -38,6 +38,14 @@ def main():
         return
 
     df = pd.read_csv(csv_path)
+
+    if len(df) < 5:
+        print(
+            f"Apenas {len(df)} registro(s) no dataset — não dá para separar treino/teste ainda "
+            "(mínimo de 5). Colete mais algumas capturas com tools/collect_dataset.py antes de treinar."
+        )
+        return
+
     if len(df) < 20:
         print(
             f"Apenas {len(df)} registros no dataset. Recomenda-se pelo menos ~100 bois "

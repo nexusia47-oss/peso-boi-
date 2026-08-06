@@ -12,6 +12,7 @@ Uso:
 """
 import argparse
 import sys
+import time
 from pathlib import Path
 
 import cv2
@@ -46,6 +47,7 @@ def main():
         while True:
             ret, frame = cam.read()
             if not ret or frame is None:
+                time.sleep(0.01)  # evita busy-loop consumindo CPU à toa durante reconexão
                 continue
 
             estavel = estabilidade.is_stable(frame)
