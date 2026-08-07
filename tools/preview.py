@@ -22,7 +22,7 @@ from src.config import load_config  # noqa: E402
 from src.features import medir_vista  # noqa: E402
 from src.segmentation import BoiSegmenter  # noqa: E402
 from src.stability import MotionStabilityChecker  # noqa: E402
-from src.streaming import HikvisionStream  # noqa: E402
+from src.streaming import RTSPStream  # noqa: E402
 
 
 def main():
@@ -34,7 +34,7 @@ def main():
     rtsp_url = config["cameras"][args.view]["rtsp_url"]
     calib = config["calibration"][args.view]
 
-    cam = HikvisionStream(rtsp_url, name=args.view).start()
+    cam = RTSPStream(rtsp_url, name=args.view).start()
     segmenter = BoiSegmenter(
         weights_path=config["model"]["segmentation_weights"],
         class_name=config["model"]["animal_class_name"],

@@ -2,10 +2,14 @@
 # Ajuste os valores abaixo para o seu ambiente antes de rodar main.py ou os tools/.
 
 cameras:
+  # Path Dahua/Intelbras (channel=1&subtype=0 = stream principal). Se algum dia
+  # misturar marcas, troque o path da câmera que for Hikvision de volta para
+  # /Streaming/Channels/101 — não precisa de nenhuma abstração pra isso, é só
+  # trocar a linha correspondente aqui.
   lateral:
-    rtsp_url: "rtsp://${CAM_LATERAL_USER}:${CAM_LATERAL_PASS}@${CAM_LATERAL_HOST}:554/Streaming/Channels/101"
+    rtsp_url: "rtsp://${CAM_LATERAL_USER}:${CAM_LATERAL_PASS}@${CAM_LATERAL_HOST}:554/cam/realmonitor?channel=1&subtype=0"
   superior:
-    rtsp_url: "rtsp://${CAM_SUPERIOR_USER}:${CAM_SUPERIOR_PASS}@${CAM_SUPERIOR_HOST}:554/Streaming/Channels/101"
+    rtsp_url: "rtsp://${CAM_SUPERIOR_USER}:${CAM_SUPERIOR_PASS}@${CAM_SUPERIOR_HOST}:554/cam/realmonitor?channel=1&subtype=0"
 
 # Fatores de calibração (cm reais por pixel). Gerados pelo tools/calibrate.py.
 calibration:

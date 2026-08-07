@@ -1,4 +1,5 @@
-"""Captura contínua e sincronizada dos streams RTSP das câmeras Hikvision.
+"""Captura contínua e sincronizada dos streams RTSP das duas câmeras IP
+(qualquer marca compatível com RTSP padrão — Hikvision, Dahua/Intelbras, etc.).
 
 Cada câmera roda em uma thread própria lendo o frame mais recente para a
 memória, evitando que o buffer interno do OpenCV acumule atraso de rede.
@@ -19,7 +20,7 @@ _FALHAS_PARA_RECONECTAR = 10  # ~5s de falha seguida (0.5s de sleep por falha)
 _RECONNECT_BACKOFF_S = 3
 
 
-class HikvisionStream:
+class RTSPStream:
     def __init__(self, rtsp_url: str, name: str = "camera", connect_retries: int = 5):
         self.rtsp_url = rtsp_url
         self.name = name
@@ -53,7 +54,7 @@ class HikvisionStream:
             logger.warning("Câmera '%s' ainda sem resposta, tentando de novo em %ds...", self.name, _RECONNECT_BACKOFF_S)
             time.sleep(_RECONNECT_BACKOFF_S)
 
-    def start(self) -> "HikvisionStream":
+    def start(self) -> "RTSPStream":
         if self.started:
             return self
         self.started = True
@@ -103,9 +104,9 @@ class SyncedCameraPair:
         # Se a superior falhar ao conectar, precisamos liberar a lateral
         # (já aberta) antes de propagar o erro — senão o handle de vídeo
         # fica vazado a cada nova tentativa em main.py._conectar_cameras.
-        self.lateral = HikvisionStream(lateral_url, name="lateral")
+        self.lateral = RTSPStream(lateral_url, name="lateral")
         try:
-            self.superior = HikvisionStream(superior_url, name="superior")
+            self.superior = RTSPStream(superior_url, name="superior")
         except Exception:
             self.lateral.stop()
             raise
