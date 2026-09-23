@@ -5,5 +5,5 @@ __pycache__/
 
 .env
 data/
-models/*.pt
+*.pt
 models/*.json

@@ -1,12 +1,16 @@
 """Segmentação do boi em cada frame.
 
-Usa YOLOv8-seg quando há pesos treinados disponíveis (model.segmentation_weights).
-Enquanto o modelo próprio não existe (fase inicial de coleta de dataset), cai
-para um fallback por threshold/contorno, que serve para validar o pipeline de
+Usa YOLOv8-seg — por padrão os pesos pré-treinados no COCO (baixados
+automaticamente pelo ultralytics na primeira execução), que já reconhecem a
+classe "cow" sem precisar de dataset/treino próprio. Quando houver um modelo
+customizado treinado pra essas câmeras/curral, basta trocar
+model.segmentation_weights no config.yaml.
+
+Se o carregamento falhar por qualquer motivo (nome de peso inválido, sem
+internet para baixar o modelo padrão na primeira vez, etc.), cai para um
+fallback por threshold/contorno, que serve para validar o pipeline de
 captura/calibração mas não tem robustez suficiente para produção.
 """
-from pathlib import Path
-
 import cv2
 import numpy as np
 
@@ -14,14 +18,20 @@ import numpy as np
 class BoiSegmenter:
     _AREA_MINIMA_FALLBACK_PX = 5000
 
-    def __init__(self, weights_path: str | None, class_name: str = "boi", conf: float = 0.5):
+    def __init__(self, weights_path: str | None, class_name: str = "cow", conf: float = 0.5):
         self.class_name = class_name
         self.conf = conf
         self._yolo = None
-        if weights_path and Path(weights_path).exists():
-            from ultralytics import YOLO  # import tardio: evita custo se não usado
+        if weights_path:
+            try:
+                from ultralytics import YOLO  # import tardio: evita custo se não usado
 
-            self._yolo = YOLO(weights_path)
+                self._yolo = YOLO(weights_path)
+            except Exception as e:
+                print(
+                    f"[segmentation] Não foi possível carregar pesos YOLO "
+                    f"'{weights_path}' ({e}); usando fallback por threshold."
+                )
 
     def segment(self, frame: np.ndarray) -> np.ndarray | None:
         """Retorna uma máscara binária (uint8, 0/255) do maior animal detectado,

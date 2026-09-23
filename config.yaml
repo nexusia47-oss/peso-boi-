@@ -21,11 +21,17 @@ calibration:
     cm_per_px_y: 0.25
 
 model:
-  # Pesos do YOLOv8-seg treinado para detectar/segmentar o boi.
-  # Enquanto não houver modelo treinado, o sistema usa um fallback
-  # de segmentação por threshold (ver src/segmentation.py).
-  segmentation_weights: "models/yolov8-boi-seg.pt"
-  animal_class_name: "boi"
+  # Pesos do YOLOv8-seg. Por padrão usa o modelo pré-treinado no COCO
+  # (baixado automaticamente pelo ultralytics no primeiro uso, ~7MB), que já
+  # reconhece a classe "cow" — não precisa de dataset/treino próprio pra
+  # começar a segmentar hoje. Quando houver um modelo customizado treinado
+  # especificamente para essas câmeras/curral, troque o path aqui e ajuste
+  # animal_class_name para o nome de classe usado nesse treino.
+  segmentation_weights: "yolov8n-seg.pt"
+  animal_class_name: "cow"
+  # Enquanto não houver dataset suficiente para treinar este regressor (ver
+  # src/train.py), o sistema usa a fórmula de Schaeffer como estimativa
+  # aproximada (ver src/heuristic_weight.py).
   weight_regressor: "models/modelo_peso_boi.json"
 
 # Critério para considerar que o animal está parado/posicionado
