@@ -18,6 +18,30 @@ logger = logging.getLogger(__name__)
 
 _FALHAS_PARA_RECONECTAR = 10  # ~5s de falha seguida (0.5s de sleep por falha)
 _RECONNECT_BACKOFF_S = 3
+_CONNECT_TIMEOUT_S = 5  # ver _abrir_com_timeout: por que isso é necessário
+
+
+def _abrir_com_timeout(url: str, timeout_s: float) -> cv2.VideoCapture | None:
+    """cv2.VideoCapture(url) trava indefinidamente com o backend FFmpeg quando
+    o host é inalcançável — CAP_PROP_OPEN_TIMEOUT_MSEC existe na API mas não
+    respeita o limite de forma confiável nesse backend (confirmado na prática:
+    trava por mais de 40s mesmo com o timeout setado em 3s). Rodar a conexão
+    numa thread separada e dar join com timeout é o único jeito confiável de
+    não travar o processo inteiro esperando uma câmera fora do ar."""
+    resultado: dict[str, cv2.VideoCapture] = {}
+
+    def _abrir():
+        resultado["cap"] = cv2.VideoCapture(url)
+
+    t = threading.Thread(target=_abrir, daemon=True)
+    t.start()
+    t.join(timeout_s)
+
+    cap = resultado.get("cap")
+    if cap is not None and cap.isOpened():
+        cap.set(cv2.CAP_PROP_BUFFERSIZE, 2)
+        return cap
+    return None  # se a thread ainda estiver presa em background, fica órfã (daemon) e é descartada
 
 
 class RTSPStream:
@@ -32,11 +56,9 @@ class RTSPStream:
         self._thread: threading.Thread | None = None
 
     def _abrir_com_retry(self, retries: int) -> cv2.VideoCapture:
-        cap = None
         for tentativa in range(1, retries + 1):
-            cap = cv2.VideoCapture(self.rtsp_url)
-            cap.set(cv2.CAP_PROP_BUFFERSIZE, 2)
-            if cap.isOpened():
+            cap = _abrir_com_timeout(self.rtsp_url, _CONNECT_TIMEOUT_S)
+            if cap is not None:
                 return cap
             logger.warning("Falha ao conectar em '%s' (tentativa %d/%d)", self.name, tentativa, retries)
             time.sleep(_RECONNECT_BACKOFF_S)
@@ -45,12 +67,10 @@ class RTSPStream:
     def _reconectar_indefinidamente(self):
         """Tenta reabrir a conexão até conseguir ou até stop() ser chamado."""
         while self.started:
-            cap = cv2.VideoCapture(self.rtsp_url)
-            cap.set(cv2.CAP_PROP_BUFFERSIZE, 2)
-            if cap.isOpened():
+            cap = _abrir_com_timeout(self.rtsp_url, _CONNECT_TIMEOUT_S)
+            if cap is not None:
                 self.cap = cap
                 return
-            cap.release()
             logger.warning("Câmera '%s' ainda sem resposta, tentando de novo em %ds...", self.name, _RECONNECT_BACKOFF_S)
             time.sleep(_RECONNECT_BACKOFF_S)
 
