@@ -85,6 +85,28 @@ def obter_config():
     return get_estado().configuracao_publica()
 
 
+class MedicaoRequest(BaseModel):
+    animal_id: str | None = None  # opcional: só ecoado de volta, não persistido aqui
+
+
+@app.post("/api/medir")
+def medir(req: MedicaoRequest = MedicaoRequest()):
+    """Estima o peso agora, a partir dos frames mais recentes das câmeras.
+    Não grava no CSV de dataset (ver /api/capturar para isso). Pensado para
+    o app chamar sob demanda — funciona igual rodando na nuvem (VPS) ou
+    numa rede local (notebook no curral), só muda o IP/endpoint que o app
+    chama."""
+    resultado = get_estado().medir_peso()
+    if resultado is None:
+        raise HTTPException(
+            status_code=422,
+            detail="Não foi possível segmentar/medir o animal nas duas câmeras agora. Tente de novo.",
+        )
+    if req.animal_id:
+        resultado["animal_id"] = req.animal_id
+    return resultado
+
+
 class CapturaRequest(BaseModel):
     peso_real_kg: float
 

@@ -13,7 +13,8 @@ import cv2
 
 from src.config import load_config, update_calibration, update_env
 from src.dataset import capturar_amostra, garantir_csv, ler_ultimas_amostras
-from src.features import ViewMeasurements, medir_vista
+from src.features import ViewMeasurements, medir_vista, montar_vetor_features
+from src.predictor import WeightPredictor
 from src.segmentation import BoiSegmenter
 from src.stability import MotionStabilityChecker
 from src.streaming import SyncedCameraPair
@@ -33,6 +34,7 @@ class PainelState:
             weights_path=self.config["model"]["segmentation_weights"],
             class_name=self.config["model"]["animal_class_name"],
         )
+        self.predictor = WeightPredictor(self.config["model"]["weight_regressor"])
 
         self._estabilidade_lat = MotionStabilityChecker()
         self._estabilidade_sup = MotionStabilityChecker()
@@ -141,6 +143,41 @@ class PainelState:
             self._estabilidade_lat.reset()
             self._estabilidade_sup.reset()
         return resultado
+
+    def medir_peso(self) -> dict | None:
+        """Estima o peso a partir dos frames mais recentes das duas câmeras,
+        sem gravar nada em disco/CSV (diferente de capturar(), que é para
+        coleta de dataset). Usado pelo endpoint que o app aciona sob demanda
+        (seja o painel rodando numa VPS na nuvem, seja num notebook na rede
+        local do curral — o endpoint é o mesmo nos dois casos, só muda pra
+        qual IP o app aponta)."""
+        with self._lock:
+            frame_lat, frame_sup = self._frame_lat, self._frame_sup
+        if frame_lat is None or frame_sup is None:
+            return None
+
+        calib_lat = self.config["calibration"]["lateral"]
+        calib_sup = self.config["calibration"]["superior"]
+
+        mask_lat = self.segmenter.segment(frame_lat)
+        mask_sup = self.segmenter.segment(frame_sup)
+        if mask_lat is None or mask_sup is None:
+            return None
+
+        medidas_lat = medir_vista(mask_lat, calib_lat["cm_per_px_x"], calib_lat["cm_per_px_y"])
+        medidas_sup = medir_vista(mask_sup, calib_sup["cm_per_px_x"], calib_sup["cm_per_px_y"])
+        if medidas_lat is None or medidas_sup is None:
+            return None
+
+        features = montar_vetor_features(medidas_lat, medidas_sup)
+        peso_kg = self.predictor.predizer(features)
+        metodo = "modelo_treinado" if self.predictor.model is not None else "formula_schaeffer_aproximada"
+
+        return {
+            "peso_kg": round(peso_kg, 1),
+            "metodo": metodo,
+            **{k: round(v, 1) for k, v in features.items()},
+        }
 
     def historico(self, limite: int = 20) -> list[dict]:
         return ler_ultimas_amostras(self.csv_path, limite)
