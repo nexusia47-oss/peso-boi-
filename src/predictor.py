@@ -8,13 +8,15 @@ from pathlib import Path
 
 import xgboost as xgb
 
-from src.heuristic_weight import estimar_peso_schaeffer
+from src.heuristic_weight import carregar_correcao, estimar_peso_schaeffer
 from src.train import FEATURE_COLUMNS
 
 
 class WeightPredictor:
-    def __init__(self, model_path: str):
+    def __init__(self, model_path: str, correcao_path: str | None = None):
         self.model = None
+        # Correção das medidas treinada com fita métrica (src/train_morfometria.py).
+        self.correcao = carregar_correcao(correcao_path)
         if Path(model_path).exists():
             self.model = xgb.XGBRegressor()
             self.model.load_model(model_path)
@@ -26,8 +28,16 @@ class WeightPredictor:
                 "amostras com tools/collect_dataset.py."
             )
 
+    @property
+    def metodo(self) -> str:
+        if self.model is not None:
+            return "modelo_treinado"
+        if self.correcao:
+            return "formula_schaeffer_medidas_calibradas"
+        return "formula_schaeffer_aproximada"
+
     def predizer(self, features: dict) -> float:
         if self.model is not None:
             vetor = [[features[col] for col in FEATURE_COLUMNS]]
             return float(self.model.predict(vetor)[0])
-        return estimar_peso_schaeffer(features)
+        return estimar_peso_schaeffer(features, self.correcao)

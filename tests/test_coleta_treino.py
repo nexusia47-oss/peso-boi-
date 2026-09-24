@@ -191,3 +191,108 @@ class ApiCapturaTest(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class FitaMetricaTest(unittest.TestCase):
+    """Fase sem balança: medidas de fita como gabarito das medidas da imagem."""
+
+    def setUp(self):
+        from fastapi.testclient import TestClient
+
+        import web.app as painel
+
+        os.environ["PESOBOI_API_TOKEN"] = "t"
+        self.painel = painel
+        self.api = TestClient(painel.app)
+        self.metas = []
+        teste = self
+
+        class EstadoFalso:
+            def capturar(self, peso, meta):
+                teste.metas.append((peso, meta))
+                return {"ok": True}
+
+        painel._estado = EstadoFalso()
+
+    def tearDown(self):
+        self.painel._estado = None
+
+    def _post(self, **dados):
+        return self.api.post("/api/capturar", json=dados, headers={"Authorization": "Bearer t"})
+
+    def test_so_fita_sem_balanca(self):
+        r = self._post(perimetro_toracico_cm=182, comprimento_cm=158, animal_id="BOI-7")
+        self.assertEqual(r.status_code, 200, r.text)
+        peso, meta = self.metas[0]
+        self.assertIsNone(peso)
+        self.assertEqual((meta["perimetro_toracico_fita_cm"], meta["comprimento_fita_cm"]), (182, 158))
+        self.assertEqual(meta["origem_peso"], "")  # sem peso, sem origem
+
+    def test_sem_peso_e_sem_fita_recusa(self):
+        self.assertEqual(self._post(animal_id="BOI-7").status_code, 400)
+
+    def test_medida_absurda_recusada(self):
+        self.assertEqual(self._post(perimetro_toracico_cm=18).status_code, 422)  # digitou em dm?
+
+    def test_fita_com_peso_de_camera_recusa(self):
+        r = self._post(perimetro_toracico_cm=182, peso_real_kg=480, origem_peso="CAMERA")
+        self.assertEqual(r.status_code, 400)
+
+    def test_csv_grava_fita_e_peso_vazio(self):
+        tmp = Path(tempfile.mkdtemp())
+        frame = np.zeros((200, 300, 3), dtype=np.uint8)
+        dataset.capturar_amostra(frame, frame, SegmenterFalso(), CALIB, CALIB, tmp, tmp / "d.csv", None,
+                                 {"animal_id": "B1", "perimetro_toracico_fita_cm": 182.5})
+        linha = pd.read_csv(tmp / "d.csv").iloc[0]
+        self.assertEqual(linha["perimetro_toracico_fita_cm"], 182.5)
+        self.assertTrue(pd.isna(linha["peso_real_kg"]))
+        # Sem peso não entra no treino de peso.
+        self.assertEqual(len(preparar(pd.read_csv(tmp / "d.csv"))), 0)
+        # O histórico traz o perímetro da imagem para comparar com a fita.
+        self.assertGreater(float(dataset.ler_ultimas_amostras(tmp / "d.csv")[0]["perimetro_imagem_cm"]), 0)
+
+
+class CorrecaoMedidasTest(unittest.TestCase):
+    def _df(self, n_animais, rng):
+        from src.heuristic_weight import medidas_imagem
+
+        linhas = []
+        for i in range(n_animais):
+            f = dict(zip(FEATURE_COLUMNS, [rng.uniform(130, 170), rng.uniform(110, 145), 16000,
+                                           50, rng.uniform(40, 60), 6000]))
+            perimetro_img, comprimento_img = medidas_imagem(f)
+            # Câmera subestima o perímetro de forma sistemática (a elipse).
+            linhas.append({**f, "animal_id": f"B{i}",
+                           "perimetro_toracico_fita_cm": 1.15 * perimetro_img + 8 + rng.normal(0, 2),
+                           "comprimento_fita_cm": comprimento_img + rng.normal(0, 2)})
+        return pd.DataFrame(linhas)
+
+    def test_correcao_reduz_erro_do_perimetro(self):
+        from src.train_morfometria import avaliar, preparar as preparar_fita
+
+        df = preparar_fita(self._df(30, np.random.default_rng(1)))
+        r = avaliar(df, "perimetro")
+        self.assertLess(r["erro_medio_cm"], r["erro_sem_correcao_cm"])
+        self.assertAlmostEqual(r["a"], 1.15, delta=0.1)
+
+    def test_poucos_animais_nao_treina(self):
+        from src.train_morfometria import avaliar, preparar as preparar_fita
+
+        self.assertIsNone(avaliar(preparar_fita(self._df(3, np.random.default_rng(2))), "perimetro"))
+
+    def test_formula_usa_correcao(self):
+        from src.heuristic_weight import estimar_peso_schaeffer, medidas_corrigidas, medidas_imagem
+
+        f = dict(zip(FEATURE_COLUMNS, [150, 130, 16000, 50, 50, 6000]))
+        correcao = {"perimetro": {"a": 1.0, "b": 10.0}}
+        self.assertAlmostEqual(medidas_corrigidas(f, correcao)[0], medidas_imagem(f)[0] + 10)
+        self.assertGreater(estimar_peso_schaeffer(f, correcao), estimar_peso_schaeffer(f))
+
+    def test_predictor_indica_metodo(self):
+        from src.predictor import WeightPredictor
+
+        caminho = Path(tempfile.mkdtemp()) / "c.json"
+        self.assertEqual(WeightPredictor("/nao/existe.json", str(caminho)).metodo, "formula_schaeffer_aproximada")
+        caminho.write_text('{"perimetro": {"a": 1.1, "b": 0}}', encoding="utf-8")
+        self.assertEqual(WeightPredictor("/nao/existe.json", str(caminho)).metodo,
+                         "formula_schaeffer_medidas_calibradas")

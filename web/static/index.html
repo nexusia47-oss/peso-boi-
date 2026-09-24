@@ -102,8 +102,14 @@
 <div class="painel">
   <div class="card">
     <h3>📏 Captura</h3>
-    <label>Peso real na balança (kg)</label>
-    <input id="input-peso" type="number" step="0.1" placeholder="ex: 75.5">
+    <label>Brinco do animal</label>
+    <input id="input-brinco" type="text" placeholder="ex: BOI-001">
+    <label>Perímetro torácico na fita (cm)</label>
+    <input id="input-perimetro" type="number" step="0.5" placeholder="logo atrás da paleta, ex: 182">
+    <label>Comprimento na fita (cm)</label>
+    <input id="input-comprimento" type="number" step="0.5" placeholder="paleta ao ísquio, ex: 158">
+    <label>Peso real na balança (kg) — se tiver</label>
+    <input id="input-peso" type="number" step="0.1" placeholder="vazio se não pesou">
     <button onclick="capturar()">Capturar agora</button>
     <div id="msg-captura" class="msg"></div>
   </div>
@@ -146,7 +152,7 @@
   <h3 style="margin:0 0 10px;">📋 Histórico de pesagens</h3>
   <table>
     <thead>
-      <tr><th>Quando</th><th>Comp. lateral</th><th>Alt. lateral</th><th>Larg. superior</th><th>Peso real (kg)</th></tr>
+      <tr><th>Quando</th><th>Brinco</th><th>Perímetro (imagem / fita)</th><th>Comprimento (imagem / fita)</th><th>Peso real</th></tr>
     </thead>
     <tbody id="tabela-historico"><tr><td colspan="5">Carregando...</td></tr></tbody>
   </table>
@@ -202,28 +208,48 @@ async function atualizarStatus() {
   }
 }
 
+function numeroCampo(id) {
+  const v = document.getElementById(id).value.trim().replace(',', '.');
+  return v === '' ? null : parseFloat(v);
+}
+
 async function capturar() {
-  const peso = parseFloat(document.getElementById('input-peso').value.replace(',', '.'));
+  const peso = numeroCampo('input-peso');
+  const perimetro = numeroCampo('input-perimetro');
+  const comprimento = numeroCampo('input-comprimento');
+  const brinco = document.getElementById('input-brinco').value.trim();
   const msg = document.getElementById('msg-captura');
-  if (isNaN(peso)) {
-    msg.textContent = 'Digite um peso válido.';
+  if ([peso, perimetro, comprimento].some(v => v !== null && isNaN(v))) {
+    msg.textContent = 'Digite só números nas medidas e no peso.';
+    msg.className = 'msg erro';
+    return;
+  }
+  if (peso === null && perimetro === null && comprimento === null) {
+    msg.textContent = 'Informe as medidas da fita ou o peso da balança.';
     msg.className = 'msg erro';
     return;
   }
   msg.textContent = 'Capturando...';
   msg.className = 'msg';
   try {
-    const resp = await postComToken('/api/capturar', {peso_real_kg: peso});
+    const resp = await postComToken('/api/capturar', {
+      peso_real_kg: peso, perimetro_toracico_cm: perimetro,
+      comprimento_cm: comprimento, animal_id: brinco || null,
+    });
     const dados = await resp.json();
     if (!resp.ok) {
       msg.textContent = typeof dados.detail === 'string' ? dados.detail
-        : (resp.status === 422 ? 'Peso fora da faixa (20 a 1500 kg).' : 'Falha na captura.');
+        : (resp.status === 422
+          ? 'Valor fora da faixa: peso 20–1500 kg, perímetro 60–300 cm, comprimento 40–250 cm.'
+          : 'Falha na captura.');
       msg.className = 'msg erro';
       return;
     }
-    msg.textContent = `Registro salvo (peso=${peso} kg).`;
+    msg.textContent = 'Amostra salva.';
     msg.className = 'msg ok';
-    document.getElementById('input-peso').value = '';
+    for (const id of ['input-peso', 'input-perimetro', 'input-comprimento', 'input-brinco']) {
+      document.getElementById(id).value = '';
+    }
     carregarHistorico();
   } catch (e) {
     msg.textContent = 'Erro de conexão com o painel.';
@@ -371,17 +397,20 @@ async function carregarHistorico() {
     const linhas = await resp.json();
     const corpo = document.getElementById('tabela-historico');
     if (!linhas.length) {
-      corpo.innerHTML = '<tr><td colspan="5">Nenhuma pesagem registrada ainda.</td></tr>';
+      corpo.innerHTML = '<tr><td colspan="5">Nenhuma amostra registrada ainda.</td></tr>';
       return;
     }
+    const valor = (v, unidade) => (v === undefined || v === null || v === '') ? '—'
+      : `${parseFloat(v).toFixed(1)} ${unidade}`;
+    const texto = v => String(v || '—').replace(/[&<>"']/g, c => `&#${c.charCodeAt(0)};`);
     corpo.innerHTML = linhas.map(l => {
       const quando = new Date(parseInt(l.timestamp)).toLocaleTimeString('pt-BR');
       return `<tr>
         <td>${quando}</td>
-        <td>${parseFloat(l.comp_lateral_cm).toFixed(1)} cm</td>
-        <td>${parseFloat(l.alt_lateral_cm).toFixed(1)} cm</td>
-        <td>${parseFloat(l.larg_superior_cm).toFixed(1)} cm</td>
-        <td><strong>${parseFloat(l.peso_real_kg).toFixed(1)} kg</strong></td>
+        <td>${texto(l.animal_id)}</td>
+        <td>${valor(l.perimetro_imagem_cm, 'cm')} / ${valor(l.perimetro_toracico_fita_cm, 'cm')}</td>
+        <td>${valor(l.comp_lateral_cm, 'cm')} / ${valor(l.comprimento_fita_cm, 'cm')}</td>
+        <td><strong>${valor(l.peso_real_kg, 'kg')}</strong></td>
       </tr>`;
     }).join('');
   } catch (e) {

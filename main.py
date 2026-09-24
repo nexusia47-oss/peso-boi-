@@ -44,7 +44,10 @@ def main():
         weights_path=config["model"]["segmentation_weights"],
         class_name=config["model"]["animal_class_name"],
     )
-    predictor = WeightPredictor(config["model"]["weight_regressor"])
+    predictor = WeightPredictor(
+        config["model"]["weight_regressor"],
+        config["model"].get("correcao_medidas"),
+    )
     output = WeightOutput(config["output"])
 
     tracker = StabilityTracker(

@@ -33,6 +33,10 @@ model:
   # src/train.py), o sistema usa a fórmula de Schaeffer como estimativa
   # aproximada (ver src/heuristic_weight.py).
   weight_regressor: "models/modelo_peso_boi.json"
+  # Correção das medidas da imagem (perímetro/comprimento), treinada com fita
+  # métrica por src/train_morfometria.py. Usada pela fórmula enquanto não há
+  # modelo de peso treinado com balança.
+  correcao_medidas: "models/correcao_medidas.json"
 
 # Critério para considerar que o animal está parado/posicionado
 # e disparar o cálculo de peso (evita medir em movimento/borrado).

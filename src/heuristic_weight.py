@@ -18,7 +18,9 @@ não é substituto do regressor treinado com pesagens reais. Troque para o
 XGBoost (WeightPredictor carrega automaticamente) assim que
 models/modelo_peso_boi.json existir.
 """
+import json
 import math
+from pathlib import Path
 
 
 def _perimetro_elipse_cm(semi_eixo_a_cm: float, semi_eixo_b_cm: float) -> float:
@@ -26,12 +28,36 @@ def _perimetro_elipse_cm(semi_eixo_a_cm: float, semi_eixo_b_cm: float) -> float:
     return math.pi * (3 * (a + b) - math.sqrt((3 * a + b) * (a + 3 * b)))
 
 
-def estimar_peso_schaeffer(features: dict) -> float:
+def medidas_imagem(features: dict) -> tuple[float, float]:
+    """(perímetro torácico, comprimento corporal) em cm, estimados só pela
+    silhueta, sem correção."""
+    perimetro = _perimetro_elipse_cm(features["alt_lateral_cm"] / 2, features["comp_superior_cm"] / 2)
+    return perimetro, features["comp_lateral_cm"]
+
+
+def medidas_corrigidas(features: dict, correcao: dict | None) -> tuple[float, float]:
+    """Medidas da imagem ajustadas pela correção treinada com fita métrica
+    (src/train_morfometria.py). Sem correção, devolve as da imagem."""
+    perimetro, comprimento = medidas_imagem(features)
+    if correcao:
+        if "perimetro" in correcao:
+            a, b = correcao["perimetro"]["a"], correcao["perimetro"]["b"]
+            perimetro = a * perimetro + b
+        if "comprimento" in correcao:
+            a, b = correcao["comprimento"]["a"], correcao["comprimento"]["b"]
+            comprimento = a * comprimento + b
+    return perimetro, comprimento
+
+
+def estimar_peso_schaeffer(features: dict, correcao: dict | None = None) -> float:
     """Recebe o mesmo vetor de features usado pelo XGBoost (ver
     src/features.py: montar_vetor_features) e devolve o peso estimado em kg."""
-    comprimento_corporal_cm = features["comp_lateral_cm"]
-    altura_cm = features["alt_lateral_cm"]
-    largura_cm = features["comp_superior_cm"]
-
-    perimetro_toracico_cm = _perimetro_elipse_cm(altura_cm / 2, largura_cm / 2)
+    perimetro_toracico_cm, comprimento_corporal_cm = medidas_corrigidas(features, correcao)
     return (perimetro_toracico_cm ** 2) * comprimento_corporal_cm / 10838
+
+
+def carregar_correcao(caminho: str | None) -> dict | None:
+    """Lê a correção de medidas salva por src/train_morfometria.py, se existir."""
+    if not caminho or not Path(caminho).exists():
+        return None
+    return json.loads(Path(caminho).read_text(encoding="utf-8"))

@@ -47,7 +47,10 @@ class PainelState:
             weights_path=self.config["model"]["segmentation_weights"],
             class_name=self.config["model"]["animal_class_name"],
         )
-        self.predictor = WeightPredictor(self.config["model"]["weight_regressor"])
+        self.predictor = WeightPredictor(
+            self.config["model"]["weight_regressor"],
+            self.config["model"].get("correcao_medidas"),
+        )
 
         self._estabilidade_lat = MotionStabilityChecker()
         self._estabilidade_sup = MotionStabilityChecker()
@@ -140,7 +143,7 @@ class PainelState:
         with self._lock:
             return dict(self._status)
 
-    def capturar(self, peso_real: float, meta: dict | None = None) -> dict | None:
+    def capturar(self, peso_real: float | None, meta: dict | None = None) -> dict | None:
         """Grava uma amostra de treino (fotos + medidas + peso real).
         Lança CapturaRecusada quando a amostra sairia ruim para o treino."""
         calib_lat = self.config["calibration"]["lateral"]
@@ -204,7 +207,7 @@ class PainelState:
 
         features = montar_vetor_features(medidas_lat, medidas_sup)
         peso_kg = self.predictor.predizer(features)
-        metodo = "modelo_treinado" if self.predictor.model is not None else "formula_schaeffer_aproximada"
+        metodo = self.predictor.metodo
 
         return {
             "peso_kg": round(peso_kg, 1),

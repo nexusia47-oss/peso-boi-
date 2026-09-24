@@ -24,7 +24,7 @@ from sklearn.model_selection import GroupShuffleSplit
 sys.path.append(str(Path(__file__).resolve().parent.parent))
 from src.config import load_config  # noqa: E402
 from src.dataset import ORIGENS_ACEITAS, PESO_MAX_KG, PESO_MIN_KG  # noqa: E402
-from src.heuristic_weight import estimar_peso_schaeffer  # noqa: E402
+from src.heuristic_weight import carregar_correcao, estimar_peso_schaeffer  # noqa: E402
 
 FEATURE_COLUMNS = [
     "comp_lateral_cm",
@@ -54,7 +54,7 @@ def preparar(df: pd.DataFrame) -> pd.DataFrame:
     return df
 
 
-def avaliar(df: pd.DataFrame, test_size: float = 0.2, seed: int = 42):
+def avaliar(df: pd.DataFrame, test_size: float = 0.2, seed: int = 42, correcao: dict | None = None):
     """Treina em parte dos animais e mede nos outros. Devolve
     (modelo, mae_modelo, mae_schaeffer, n_animais_teste)."""
     split = GroupShuffleSplit(n_splits=1, test_size=test_size, random_state=seed)
@@ -63,7 +63,8 @@ def avaliar(df: pd.DataFrame, test_size: float = 0.2, seed: int = 42):
 
     modelo = _novo_modelo().fit(treino[FEATURE_COLUMNS], treino[TARGET_COLUMN])
     mae_modelo = mean_absolute_error(teste[TARGET_COLUMN], modelo.predict(teste[FEATURE_COLUMNS]))
-    schaeffer = [estimar_peso_schaeffer(r) for r in teste[FEATURE_COLUMNS].to_dict("records")]
+    # Compara com a fórmula como ela roda hoje (com a correção de fita, se houver).
+    schaeffer = [estimar_peso_schaeffer(r, correcao) for r in teste[FEATURE_COLUMNS].to_dict("records")]
     mae_schaeffer = mean_absolute_error(teste[TARGET_COLUMN], schaeffer)
     return modelo, mae_modelo, mae_schaeffer, teste["grupo"].nunique()
 
@@ -97,7 +98,8 @@ def main():
     if n_animais < ANIMAIS_RECOMENDADOS:
         print(f"Recomenda-se ~{ANIMAIS_RECOMENDADOS} animais para o modelo generalizar. Continuando mesmo assim.")
 
-    _, mae_modelo, mae_schaeffer, n_teste = avaliar(df)
+    correcao = carregar_correcao(config["model"].get("correcao_medidas"))
+    _, mae_modelo, mae_schaeffer, n_teste = avaliar(df, correcao=correcao)
     print(f"Erro médio em {n_teste} animal(is) fora do treino:")
     print(f"  modelo treinado:     {mae_modelo:.1f} kg")
     print(f"  fórmula Schaeffer:   {mae_schaeffer:.1f} kg")

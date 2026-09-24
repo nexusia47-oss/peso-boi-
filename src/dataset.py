@@ -8,6 +8,7 @@ from pathlib import Path
 import cv2
 
 from src.features import medir_vista, montar_vetor_features
+from src.heuristic_weight import medidas_imagem
 from src.segmentation import BoiSegmenter
 
 CSV_COLUMNS = [
@@ -32,6 +33,10 @@ CSV_COLUMNS = [
     # saber quais linhas foram medidas com o fator antigo.
     "cm_por_px_lateral",
     "cm_por_px_superior",
+    # Medidas reais com fita métrica no tronco (gabarito das medidas da
+    # imagem; ver src/train_morfometria.py). Vazias quando não medidas.
+    "perimetro_toracico_fita_cm",
+    "comprimento_fita_cm",
 ]
 
 # Pesos fora disso são erro de digitação/leitura (bezerro recém-nascido ~25 kg,
@@ -42,6 +47,10 @@ PESO_MAX_KG = 1500.0
 # De onde o peso pode vir para virar gabarito de treino. CAMERA nunca: o
 # modelo aprenderia com as próprias estimativas.
 ORIGENS_ACEITAS = {"BALANCA", "RFID", "PAINEL"}
+
+# Faixas plausíveis de medida com fita (bezerro pequeno a touro grande).
+PERIMETRO_MIN_CM, PERIMETRO_MAX_CM = 60.0, 300.0
+COMPRIMENTO_MIN_CM, COMPRIMENTO_MAX_CM = 40.0, 250.0
 
 
 def garantir_csv(csv_path: Path):
@@ -65,11 +74,13 @@ def capturar_amostra(
     calib_sup: dict,
     imagens_dir: Path,
     csv_path: Path,
-    peso_real: float,
+    peso_real: float | None,
     meta: dict | None = None,
 ) -> dict | None:
     """Segmenta, mede, salva as imagens e grava uma linha no CSV.
-    meta: animal_id, raca, sexo, origem_peso (opcionais).
+    peso_real: None quando só as medidas de fita foram tomadas (sem balança).
+    meta: animal_id, raca, sexo, origem_peso, perimetro_toracico_fita_cm,
+    comprimento_fita_cm (opcionais).
     Retorna um dict com os dados salvos, ou None se a captura falhou
     (segmentação/medição não conseguiu isolar o animal)."""
     mask_lat = segmenter.segment(frame_lat)
@@ -104,13 +115,15 @@ def capturar_amostra(
                 features["larg_superior_cm"],
                 features["comp_superior_cm"],
                 features["area_superior_cm2"],
-                peso_real,
+                "" if peso_real is None else peso_real,
                 meta.get("animal_id", ""),
                 meta.get("raca", ""),
                 meta.get("sexo", ""),
                 meta.get("origem_peso", ""),
                 _cm_por_px(calib_lat),
                 _cm_por_px(calib_sup),
+                meta.get("perimetro_toracico_fita_cm", ""),
+                meta.get("comprimento_fita_cm", ""),
             ]
         )
 
@@ -133,4 +146,12 @@ def ler_ultimas_amostras(csv_path: Path, limite: int = 20) -> list[dict]:
         return []
     with open(csv_path, "r", newline="", encoding="utf-8") as f:
         linhas = list(csv.DictReader(f))
-    return linhas[-limite:][::-1]  # mais recentes primeiro
+    linhas = linhas[-limite:][::-1]  # mais recentes primeiro
+    for linha in linhas:
+        # Perímetro que a imagem estima, para comparar na tela com o da fita.
+        try:
+            medidas = {k: float(linha[k]) for k in ("alt_lateral_cm", "comp_superior_cm", "comp_lateral_cm")}
+            linha["perimetro_imagem_cm"] = round(medidas_imagem(medidas)[0], 1)
+        except (KeyError, TypeError, ValueError):
+            linha["perimetro_imagem_cm"] = ""
+    return linhas
