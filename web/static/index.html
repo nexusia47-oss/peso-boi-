@@ -216,7 +216,8 @@ async function capturar() {
     const resp = await postComToken('/api/capturar', {peso_real_kg: peso});
     const dados = await resp.json();
     if (!resp.ok) {
-      msg.textContent = dados.detail || 'Falha na captura.';
+      msg.textContent = typeof dados.detail === 'string' ? dados.detail
+        : (resp.status === 422 ? 'Peso fora da faixa (20 a 1500 kg).' : 'Falha na captura.');
       msg.className = 'msg erro';
       return;
     }

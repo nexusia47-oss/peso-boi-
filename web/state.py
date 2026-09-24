@@ -20,6 +20,19 @@ from src.stability import MotionStabilityChecker
 from src.streaming import SyncedCameraPair
 
 _INTERVALO_LOOP_S = 0.03  # ~30 atualizações/s no máximo
+# Quando o app pede a amostra, a balança acabou de estabilizar; o boi costuma
+# estar parado, mas dá um pouco de folga antes de desistir.
+_ESPERA_ESTAVEL_S = 3.0
+# Valor de fábrica do config.yaml: sinal de que ninguém calibrou a câmera.
+_CM_POR_PX_PADRAO = 0.25
+
+
+class CapturaRecusada(Exception):
+    """Amostra de treino recusada; a mensagem vai pronta para o usuário."""
+
+
+def _calibracao_padrao(calib: dict) -> bool:
+    return calib["cm_per_px_x"] == _CM_POR_PX_PADRAO and calib["cm_per_px_y"] == _CM_POR_PX_PADRAO
 
 
 class PainelState:
@@ -127,22 +140,42 @@ class PainelState:
         with self._lock:
             return dict(self._status)
 
-    def capturar(self, peso_real: float) -> dict | None:
-        with self._lock:
-            frame_lat, frame_sup = self._frame_lat, self._frame_sup
-        if frame_lat is None or frame_sup is None:
-            return None
-
+    def capturar(self, peso_real: float, meta: dict | None = None) -> dict | None:
+        """Grava uma amostra de treino (fotos + medidas + peso real).
+        Lança CapturaRecusada quando a amostra sairia ruim para o treino."""
         calib_lat = self.config["calibration"]["lateral"]
         calib_sup = self.config["calibration"]["superior"]
+        if _calibracao_padrao(calib_lat) or _calibracao_padrao(calib_sup):
+            raise CapturaRecusada(
+                "Câmeras ainda não calibradas: calibre a lateral e a superior "
+                "no painel antes de coletar amostras de treino."
+            )
+
+        frames = self._aguardar_estavel(_ESPERA_ESTAVEL_S)
+        if frames is None:
+            raise CapturaRecusada("Animal em movimento: amostra não gravada.")
+        frame_lat, frame_sup = frames
+
         resultado = capturar_amostra(
             frame_lat, frame_sup, self.segmenter, calib_lat, calib_sup,
-            self.imagens_dir, self.csv_path, peso_real,
+            self.imagens_dir, self.csv_path, peso_real, meta,
         )
         if resultado is not None:
             self._estabilidade_lat.reset()
             self._estabilidade_sup.reset()
         return resultado
+
+    def _aguardar_estavel(self, timeout_s: float):
+        """Frames do instante em que as duas câmeras estão paradas, esperando
+        até timeout_s. Foto borrada vira medida errada e envenena o treino."""
+        limite = time.monotonic() + timeout_s
+        while True:
+            with self._lock:
+                if self._status.get("estavel") and self._frame_lat is not None and self._frame_sup is not None:
+                    return self._frame_lat, self._frame_sup
+            if time.monotonic() >= limite:
+                return None
+            time.sleep(0.1)
 
     def medir_peso(self) -> dict | None:
         """Estima o peso a partir dos frames mais recentes das duas câmeras,

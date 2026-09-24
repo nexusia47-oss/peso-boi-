@@ -14,11 +14,12 @@ from pathlib import Path
 
 from fastapi import Depends, FastAPI, Header, HTTPException
 from fastapi.responses import FileResponse, JSONResponse, StreamingResponse
-from pydantic import BaseModel
+from pydantic import BaseModel, Field
 
 sys.path.append(str(Path(__file__).resolve().parent.parent))
 from src.calibration import calcular_cm_por_px  # noqa: E402
-from web.state import PainelState  # noqa: E402
+from src.dataset import ORIGENS_ACEITAS, PESO_MAX_KG, PESO_MIN_KG  # noqa: E402
+from web.state import CapturaRecusada, PainelState  # noqa: E402
 
 app = FastAPI(title="Peso Boi - Painel")
 _estado: PainelState | None = None
@@ -127,12 +128,27 @@ def medir(req: MedicaoRequest = MedicaoRequest()):
 
 
 class CapturaRequest(BaseModel):
-    peso_real_kg: float
+    peso_real_kg: float = Field(ge=PESO_MIN_KG, le=PESO_MAX_KG)
+    # Enviados pelo app DatumAgro na pesagem no tronco; o painel web manda só o peso.
+    animal_id: str | None = None
+    raca: str | None = None
+    sexo: str | None = None
+    origem_peso: str = "PAINEL"
 
 
 @app.post("/api/capturar", dependencies=[Depends(exigir_token)])
 def capturar(req: CapturaRequest):
-    resultado = get_estado().capturar(req.peso_real_kg)
+    origem = req.origem_peso.upper()
+    if origem not in ORIGENS_ACEITAS:
+        raise HTTPException(
+            status_code=400,
+            detail=f"Peso de origem {origem} não serve de gabarito: só peso de balança.",
+        )
+    meta = {"animal_id": req.animal_id, "raca": req.raca, "sexo": req.sexo, "origem_peso": origem}
+    try:
+        resultado = get_estado().capturar(req.peso_real_kg, meta)
+    except CapturaRecusada as e:
+        raise HTTPException(status_code=409, detail=str(e))
     if resultado is None:
         raise HTTPException(
             status_code=422,

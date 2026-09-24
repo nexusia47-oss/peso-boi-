@@ -4,7 +4,7 @@ Para cada boi que passar pela caixa e for pesado na balança:
 1. Rode este script.
 2. Ele mostra ao vivo as duas câmeras.
 3. Pressione ESPAÇO quando o boi estiver bem posicionado e parado.
-4. Digite o peso real (kg) lido na balança quando solicitado.
+4. Digite o peso real (kg) lido na balança e o brinco quando solicitado.
 5. O script salva as duas imagens em data/imagens/ e adiciona uma linha
    no CSV (data/dataset_pesagem.csv) com as medidas extraídas + peso real.
 
@@ -90,8 +90,12 @@ def main():
                     print("Peso inválido, descartando esta captura.")
                     continue
 
+                # Brinco separa treino/teste por animal; sem ele cada captura conta como um boi.
+                brinco = input("Brinco do animal (Enter se não tiver): ").strip()
+
                 resultado = capturar_amostra(
-                    frame_lat, frame_sup, segmenter, calib_lat, calib_sup, imagens_dir, csv_path, peso_real
+                    frame_lat, frame_sup, segmenter, calib_lat, calib_sup, imagens_dir, csv_path, peso_real,
+                    {"animal_id": brinco, "origem_peso": "PAINEL"},
                 )
                 if resultado is None:
                     print("Não foi possível segmentar/medir o animal em uma das vistas. Tente novamente.")

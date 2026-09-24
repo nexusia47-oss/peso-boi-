@@ -21,14 +21,40 @@ CSV_COLUMNS = [
     "comp_superior_cm",
     "area_superior_cm2",
     "peso_real_kg",
+    # Quem é o animal e de onde veio o peso: o treino separa treino/teste por
+    # animal (senão o mesmo boi nos dois lados infla a precisão) e só aceita
+    # peso de balança.
+    "animal_id",
+    "raca",
+    "sexo",
+    "origem_peso",
+    # Calibração usada na medida: se a câmera for recalibrada depois, dá para
+    # saber quais linhas foram medidas com o fator antigo.
+    "cm_por_px_lateral",
+    "cm_por_px_superior",
 ]
+
+# Pesos fora disso são erro de digitação/leitura (bezerro recém-nascido ~25 kg,
+# touro muito pesado ~1.300 kg).
+PESO_MIN_KG = 20.0
+PESO_MAX_KG = 1500.0
+
+# De onde o peso pode vir para virar gabarito de treino. CAMERA nunca: o
+# modelo aprenderia com as próprias estimativas.
+ORIGENS_ACEITAS = {"BALANCA", "RFID", "PAINEL"}
 
 
 def garantir_csv(csv_path: Path):
     csv_path.parent.mkdir(parents=True, exist_ok=True)
-    if not csv_path.exists():
-        with open(csv_path, "w", newline="", encoding="utf-8") as f:
-            csv.writer(f).writerow(CSV_COLUMNS)
+    if csv_path.exists():
+        with open(csv_path, "r", newline="", encoding="utf-8") as f:
+            cabecalho = next(csv.reader(f), None)
+        if cabecalho == CSV_COLUMNS:
+            return
+        # Formato antigo: guarda de lado em vez de misturar colunas.
+        csv_path.rename(csv_path.with_name(f"{csv_path.stem}.antigo-{int(time.time())}.csv"))
+    with open(csv_path, "w", newline="", encoding="utf-8") as f:
+        csv.writer(f).writerow(CSV_COLUMNS)
 
 
 def capturar_amostra(
@@ -40,8 +66,10 @@ def capturar_amostra(
     imagens_dir: Path,
     csv_path: Path,
     peso_real: float,
+    meta: dict | None = None,
 ) -> dict | None:
     """Segmenta, mede, salva as imagens e grava uma linha no CSV.
+    meta: animal_id, raca, sexo, origem_peso (opcionais).
     Retorna um dict com os dados salvos, ou None se a captura falhou
     (segmentação/medição não conseguiu isolar o animal)."""
     mask_lat = segmenter.segment(frame_lat)
@@ -55,6 +83,7 @@ def capturar_amostra(
         return None
 
     features = montar_vetor_features(medidas_lat, medidas_sup)
+    meta = {k: str(v or "") for k, v in (meta or {}).items()}
 
     ts = int(time.time() * 1000)  # ms: evita colisão de nome se duas capturas caírem no mesmo segundo
     arq_lat = imagens_dir / f"{ts}_lateral.jpg"
@@ -76,6 +105,12 @@ def capturar_amostra(
                 features["comp_superior_cm"],
                 features["area_superior_cm2"],
                 peso_real,
+                meta.get("animal_id", ""),
+                meta.get("raca", ""),
+                meta.get("sexo", ""),
+                meta.get("origem_peso", ""),
+                _cm_por_px(calib_lat),
+                _cm_por_px(calib_sup),
             ]
         )
 
@@ -85,7 +120,12 @@ def capturar_amostra(
         "arquivo_superior": arq_sup.name,
         **features,
         "peso_real_kg": peso_real,
+        **meta,
     }
+
+
+def _cm_por_px(calib: dict) -> str:
+    return f"{calib['cm_per_px_x']}x{calib['cm_per_px_y']}"
 
 
 def ler_ultimas_amostras(csv_path: Path, limite: int = 20) -> list[dict]:
