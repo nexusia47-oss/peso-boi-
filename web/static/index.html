@@ -153,6 +153,26 @@
 </div>
 
 <script>
+// Token do PesoBoi (PESOBOI_API_TOKEN do .env): pedido uma vez e guardado
+// neste navegador. As rotas que gravam ou alteram configuração exigem ele.
+function tokenApi() {
+  let token = localStorage.getItem('pesoboi_token');
+  if (!token) {
+    token = (prompt('Token do PesoBoi (PESOBOI_API_TOKEN do .env):') || '').trim();
+    if (token) localStorage.setItem('pesoboi_token', token);
+  }
+  return token;
+}
+
+async function postComToken(url, corpo) {
+  const resp = await fetch(url, {
+    method: 'POST',
+    headers: {'Content-Type': 'application/json', 'Authorization': 'Bearer ' + tokenApi()},
+    body: JSON.stringify(corpo),
+  });
+  if (resp.status === 401) localStorage.removeItem('pesoboi_token');
+  return resp;
+}
 let calibrando = false;
 let calibrandoView = null;
 let pontosCalib = [];
@@ -193,11 +213,7 @@ async function capturar() {
   msg.textContent = 'Capturando...';
   msg.className = 'msg';
   try {
-    const resp = await fetch('/api/capturar', {
-      method: 'POST',
-      headers: {'Content-Type': 'application/json'},
-      body: JSON.stringify({peso_real_kg: peso}),
-    });
+    const resp = await postComToken('/api/capturar', {peso_real_kg: peso});
     const dados = await resp.json();
     if (!resp.ok) {
       msg.textContent = dados.detail || 'Falha na captura.';
@@ -291,15 +307,11 @@ async function finalizarCalibracao() {
   const altura = parseFloat(document.getElementById('input-calib-altura').value.replace(',', '.'));
 
   try {
-    const resp = await fetch('/api/calibrar', {
-      method: 'POST',
-      headers: {'Content-Type': 'application/json'},
-      body: JSON.stringify({
+    const resp = await postComToken('/api/calibrar', {
         view: calibrandoView,
         pontos: pontosCalib,
         largura_real_cm: largura,
         altura_real_cm: altura,
-      }),
     });
     const dados = await resp.json();
     if (!resp.ok) {
@@ -336,11 +348,7 @@ async function salvarCameras() {
   msg.textContent = 'Salvando e reconectando...';
   msg.className = 'msg';
   try {
-    const resp = await fetch('/api/cameras', {
-      method: 'POST',
-      headers: {'Content-Type': 'application/json'},
-      body: JSON.stringify(payload),
-    });
+    const resp = await postComToken('/api/cameras', payload);
     const dados = await resp.json();
     if (!resp.ok) {
       msg.textContent = dados.detail || 'Falha ao salvar.';

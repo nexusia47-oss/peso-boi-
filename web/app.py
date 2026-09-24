@@ -6,11 +6,13 @@ Uso:
 Depois acesse http://<ip-do-notebook>:8000 — também dá pra abrir do celular
 na mesma rede local (Wi-Fi/roteador do teste de bancada).
 """
+import os
+import secrets
 import sys
 import time
 from pathlib import Path
 
-from fastapi import FastAPI, HTTPException
+from fastapi import Depends, FastAPI, Header, HTTPException
 from fastapi.responses import FileResponse, JSONResponse, StreamingResponse
 from pydantic import BaseModel
 
@@ -22,6 +24,23 @@ app = FastAPI(title="Peso Boi - Painel")
 _estado: PainelState | None = None
 
 _INDEX_HTML = Path(__file__).parent / "static" / "index.html"
+
+
+def exigir_token(authorization: str | None = Header(default=None)) -> None:
+    """Protege as rotas que medem, gravam dataset ou alteram câmeras/calibração.
+
+    Falha fechado: sem PESOBOI_API_TOKEN no .env, essas rotas recusam tudo —
+    melhor o teste parar com mensagem clara do que o servidor ficar aberto
+    para qualquer um na rede (ou na internet, se rodar numa VPS)."""
+    esperado = os.environ.get("PESOBOI_API_TOKEN", "")
+    if not esperado:
+        raise HTTPException(
+            status_code=503,
+            detail="PESOBOI_API_TOKEN não configurado no .env do servidor.",
+        )
+    recebido = (authorization or "").removeprefix("Bearer ").strip()
+    if not secrets.compare_digest(recebido.encode(), esperado.encode()):
+        raise HTTPException(status_code=401, detail="Token do PesoBoi ausente ou inválido.")
 
 
 def get_estado() -> PainelState:
@@ -89,7 +108,7 @@ class MedicaoRequest(BaseModel):
     animal_id: str | None = None  # opcional: só ecoado de volta, não persistido aqui
 
 
-@app.post("/api/medir")
+@app.post("/api/medir", dependencies=[Depends(exigir_token)])
 def medir(req: MedicaoRequest = MedicaoRequest()):
     """Estima o peso agora, a partir dos frames mais recentes das câmeras.
     Não grava no CSV de dataset (ver /api/capturar para isso). Pensado para
@@ -111,7 +130,7 @@ class CapturaRequest(BaseModel):
     peso_real_kg: float
 
 
-@app.post("/api/capturar")
+@app.post("/api/capturar", dependencies=[Depends(exigir_token)])
 def capturar(req: CapturaRequest):
     resultado = get_estado().capturar(req.peso_real_kg)
     if resultado is None:
@@ -129,7 +148,7 @@ class CalibracaoRequest(BaseModel):
     altura_real_cm: float
 
 
-@app.post("/api/calibrar")
+@app.post("/api/calibrar", dependencies=[Depends(exigir_token)])
 def calibrar(req: CalibracaoRequest):
     if req.view not in ("lateral", "superior"):
         raise HTTPException(status_code=400, detail="view precisa ser 'lateral' ou 'superior'")
@@ -155,7 +174,7 @@ class CamerasRequest(BaseModel):
     superior_pass: str | None = None
 
 
-@app.post("/api/cameras")
+@app.post("/api/cameras", dependencies=[Depends(exigir_token)])
 def atualizar_cameras(req: CamerasRequest):
     campos = {
         "CAM_LATERAL_HOST": req.lateral_host,
