@@ -16,6 +16,7 @@ se errar menos que ela.
 import sys
 from pathlib import Path
 
+import numpy as np
 import pandas as pd
 import xgboost as xgb
 from sklearn.metrics import mean_absolute_error
@@ -54,19 +55,42 @@ def preparar(df: pd.DataFrame) -> pd.DataFrame:
     return df
 
 
-def avaliar(df: pd.DataFrame, test_size: float = 0.2, seed: int = 42, correcao: dict | None = None):
+# Uma arroba de peso vivo, a régua que o produtor usa para "acertou ou não".
+ARROBA_KG = 15.0
+
+
+def medir_erro(real, previsto) -> dict:
+    """Erro em kg e em %, e quantos animais ficaram dentro de 1 @ (15 kg)."""
+    real = np.asarray(real, dtype=float)
+    erro = np.abs(np.asarray(previsto, dtype=float) - real)
+    return {
+        "mae_kg": float(erro.mean()),
+        "mape_pct": float((erro / real).mean() * 100),
+        "dentro_1_arroba_pct": float((erro <= ARROBA_KG).mean() * 100),
+        "pior_kg": float(erro.max()),
+    }
+
+
+def comparar(df: pd.DataFrame, test_size: float = 0.2, seed: int = 42, correcao: dict | None = None):
     """Treina em parte dos animais e mede nos outros. Devolve
-    (modelo, mae_modelo, mae_schaeffer, n_animais_teste)."""
+    (modelo, erro_modelo, erro_schaeffer, n_animais_teste), com os erros no
+    formato de medir_erro()."""
     split = GroupShuffleSplit(n_splits=1, test_size=test_size, random_state=seed)
     idx_treino, idx_teste = next(split.split(df, groups=df["grupo"]))
     treino, teste = df.iloc[idx_treino], df.iloc[idx_teste]
 
     modelo = _novo_modelo().fit(treino[FEATURE_COLUMNS], treino[TARGET_COLUMN])
-    mae_modelo = mean_absolute_error(teste[TARGET_COLUMN], modelo.predict(teste[FEATURE_COLUMNS]))
+    erro_modelo = medir_erro(teste[TARGET_COLUMN], modelo.predict(teste[FEATURE_COLUMNS]))
     # Compara com a fórmula como ela roda hoje (com a correção de fita, se houver).
     schaeffer = [estimar_peso_schaeffer(r, correcao) for r in teste[FEATURE_COLUMNS].to_dict("records")]
-    mae_schaeffer = mean_absolute_error(teste[TARGET_COLUMN], schaeffer)
-    return modelo, mae_modelo, mae_schaeffer, teste["grupo"].nunique()
+    erro_schaeffer = medir_erro(teste[TARGET_COLUMN], schaeffer)
+    return modelo, erro_modelo, erro_schaeffer, teste["grupo"].nunique()
+
+
+def avaliar(df: pd.DataFrame, test_size: float = 0.2, seed: int = 42, correcao: dict | None = None):
+    """Como comparar(), mas só com o erro médio em kg."""
+    modelo, erro_modelo, erro_schaeffer, n = comparar(df, test_size, seed, correcao)
+    return modelo, erro_modelo["mae_kg"], erro_schaeffer["mae_kg"], n
 
 
 def _novo_modelo():
@@ -99,10 +123,14 @@ def main():
         print(f"Recomenda-se ~{ANIMAIS_RECOMENDADOS} animais para o modelo generalizar. Continuando mesmo assim.")
 
     correcao = carregar_correcao(config["model"].get("correcao_medidas"))
-    _, mae_modelo, mae_schaeffer, n_teste = avaliar(df, correcao=correcao)
-    print(f"Erro médio em {n_teste} animal(is) fora do treino:")
-    print(f"  modelo treinado:     {mae_modelo:.1f} kg")
-    print(f"  fórmula Schaeffer:   {mae_schaeffer:.1f} kg")
+    _, erro_modelo, erro_schaeffer, n_teste = comparar(df, correcao=correcao)
+    mae_modelo, mae_schaeffer = erro_modelo["mae_kg"], erro_schaeffer["mae_kg"]
+    print(f"Erro em {n_teste} animal(is) que ficaram fora do treino:")
+    for nome, e in (("modelo treinado", erro_modelo), ("fórmula Schaeffer", erro_schaeffer)):
+        print(f"  {nome:18} média {e['mae_kg']:5.1f} kg ({e['mape_pct']:.1f}%) · "
+              f"{e['dentro_1_arroba_pct']:.0f}% dentro de 1 @ · pior {e['pior_kg']:.0f} kg")
+    if n_teste < 20:
+        print(f"  Atenção: só {n_teste} animais no teste; esses números ainda variam muito.")
 
     if mae_modelo >= mae_schaeffer:
         print("O modelo não superou a fórmula; nada foi salvo. Colete mais animais e treine de novo.")

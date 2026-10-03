@@ -296,3 +296,15 @@ class CorrecaoMedidasTest(unittest.TestCase):
         caminho.write_text('{"perimetro": {"a": 1.1, "b": 0}}', encoding="utf-8")
         self.assertEqual(WeightPredictor("/nao/existe.json", str(caminho)).metodo,
                          "formula_schaeffer_medidas_calibradas")
+
+
+class MedirErroTest(unittest.TestCase):
+    def test_dentro_de_uma_arroba(self):
+        from src.train import medir_erro
+
+        e = medir_erro([500, 400, 300, 600], [510, 415, 330, 600])  # erros 10, 15, 30, 0 kg
+        self.assertEqual(e["dentro_1_arroba_pct"], 75.0)
+        self.assertAlmostEqual(e["mae_kg"], 13.75)
+        self.assertEqual(e["pior_kg"], 30.0)
+        self.assertAlmostEqual(e["mape_pct"], (2 + 3.75 + 10 + 0) / 4)
+
