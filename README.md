@@ -25,10 +25,16 @@ Painel: `http://IP-DO-NOTEBOOK:8000`.
 
 | Preciso… | Leia |
 |---|---|
+| Instalar e configurar cada câmera (posição, altura, menus) | `docs/cameras.md` |
 | Saber se a câmera acerta dentro de 1 @ | `docs/precisao.md` |
+| Entender como a IA melhora sozinha; instalar o servidor de treino | `docs/servidor.md` |
 | Entender as peças e as rotas | `docs/arquitetura.md` |
 | Instalar, calibrar, coletar, treinar, fazer backup, trocar de notebook | `docs/operacao.md` |
 | O que falta / está frágil | `docs/debitos.md` |
 
-Testes: `.venv/bin/python -m unittest discover -s tests -t .` (22, passando em
-03/10/2026).
+Testes: `.venv/bin/python -m unittest discover -s tests -t .` (37, passando em
+08/10/2026 com Python 3.14).
+
+**Auto-aprimoramento:** cada boi que para no tronco vira amostra; o notebook
+envia ao servidor de treino quando tem internet; o servidor retreina de hora
+em hora e devolve o modelo só se ele errar menos (`docs/servidor.md`).

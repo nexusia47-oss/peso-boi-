@@ -46,6 +46,19 @@ notebook pelo IP dele (configurado no app em PesoBoi › endereço e token).
 | POST | `/api/capturar` | Sim | Grava amostra de treino: fotos + medidas + peso de balança e/ou medidas de fita |
 | POST | `/api/calibrar` | Sim | Salva cm/px de uma câmera em `config.yaml` |
 | POST | `/api/cameras` | Sim | Troca host/usuário/senha das câmeras no `.env` |
+| POST | `/api/animal_atual` | Sim | Informa o brinco do boi no tronco (usado pela captura automática; `/api/medir` e `/api/capturar` também informam) |
+| GET | `/api/servidor` | Não | Situação do envio ao servidor de treino e versão do modelo |
+
+## Auto-aprimoramento
+
+Dentro do painel rodam também:
+- a **captura automática** (`web/state.py`, `_talvez_capturar_auto`): uma
+  amostra por boi que para no tronco, com o peso estimado e o brinco;
+- o **sincronizador** (`src/sincronizacao.py`): envia as amostras ao servidor
+  de treino e baixa o modelo aprovado.
+
+O servidor de treino é outro programa (`servidor/app.py` +
+`servidor/retreinar.py` → `src/retreino.py`). Ver `docs/servidor.md`.
 
 Token: cabeçalho `Authorization: Bearer <PESOBOI_API_TOKEN>`. Sem a variável,
 essas rotas recusam tudo (503).
@@ -55,7 +68,9 @@ essas rotas recusam tudo (503).
 `data/dataset_pesagem.csv` (uma linha por captura) + `data/imagens/` (fotos
 lateral e superior). Colunas: medidas da imagem, `peso_real_kg`, `animal_id`,
 `raca`, `sexo`, `origem_peso` (BALANCA/RFID/PAINEL; peso de câmera é
-recusado), calibração usada, e medidas de fita. Definição em
+recusado), calibração usada, medidas de fita, `amostra_id`,
+`origem_amostra` (AUTO/MANUAL), `peso_estimado_kg` e `metodo_estimativa`.
+CSV da versão anterior ganha as colunas novas sozinho, sem perder linhas. Definição em
 `src/dataset.py` (`CSV_COLUMNS`).
 
 Treinos:

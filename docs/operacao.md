@@ -5,6 +5,8 @@ Comandos marcados: **[executado]** nesta máquina de desenvolvimento em
 
 ## 1. Montagem
 
+Posição, altura e configuração de cada câmera: `docs/cameras.md`.
+
 - Câmeras IP lateral e superior (testado com Intelbras/Dahua; caminho RTSP
   em `config.yaml`) ligadas por cabo ao roteador; notebook ligado por cabo ao
   mesmo roteador; tablet no Wi-Fi do roteador.
@@ -57,6 +59,11 @@ A coleta é recusada enquanto alguma câmera estiver no valor de fábrica
    calibração usada (`cm_por_px_*` no CSV).
 
 ## 5. Coletar amostras
+
+- **Automático:** com as câmeras calibradas, cada boi que para no tronco vira
+  amostra sozinho (fotos + medidas + peso estimado). Para ela ganhar o peso
+  verdadeiro, o app precisa informar o brinco e o boi precisa passar na
+  balança (ver `docs/servidor.md`).
 
 - **Sem balança, com fita** (melhora as medidas): no painel, preencha brinco,
   perímetro torácico (logo atrás da paleta) e comprimento (paleta ao ísquio)
