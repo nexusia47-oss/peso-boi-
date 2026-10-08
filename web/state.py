@@ -16,6 +16,7 @@ from src.dataset import capturar_amostra, garantir_csv, ler_ultimas_amostras
 from src.features import ViewMeasurements, medir_vista, montar_vetor_features
 from src.predictor import WeightPredictor
 from src.segmentation import BoiSegmenter
+from src.sincronizacao import Sincronizador
 from src.stability import MotionStabilityChecker
 from src.streaming import SyncedCameraPair
 
@@ -25,6 +26,10 @@ _INTERVALO_LOOP_S = 0.03  # ~30 atualizações/s no máximo
 _ESPERA_ESTAVEL_S = 3.0
 # Valor de fábrica do config.yaml: sinal de que ninguém calibrou a câmera.
 _CM_POR_PX_PADRAO = 0.25
+# Captura automática: o boi "saiu" depois de tantos quadros seguidos sem
+# animal, ou de tanto tempo se mexendo depois da captura.
+_QUADROS_SEM_ANIMAL_FIM_PASSAGEM = 15
+_MOVIMENTO_FIM_PASSAGEM_S = 3.0
 
 
 class CapturaRecusada(Exception):
@@ -51,6 +56,18 @@ class PainelState:
             self.config["model"]["weight_regressor"],
             self.config["model"].get("correcao_medidas"),
         )
+
+        auto = self.config.get("auto_captura", {})
+        self._auto_ativo = bool(auto.get("ativo", False))
+        self._auto_intervalo_s = float(auto.get("intervalo_min_s", 15))
+        self._validade_brinco_s = float(auto.get("validade_brinco_s", 300))
+        self._passagem_capturada = False
+        self._ultima_auto = 0.0
+        self._quadros_sem_animal = 0
+        self._movimento_desde = None
+        self._animal_atual = None  # (brinco, monotonic de quando chegou)
+        self._ultima_captura_em = 0.0
+        self.sincronizador = self._iniciar_sincronizador()
 
         self._estabilidade_lat = MotionStabilityChecker()
         self._estabilidade_sup = MotionStabilityChecker()
@@ -111,6 +128,9 @@ class PainelState:
             medidas_lat = medir_vista(mask_lat, calib_lat["cm_per_px_x"], calib_lat["cm_per_px_y"]) if mask_lat is not None else None
             medidas_sup = medir_vista(mask_sup, calib_sup["cm_per_px_x"], calib_sup["cm_per_px_y"]) if mask_sup is not None else None
 
+            if self._auto_ativo:
+                self._talvez_capturar_auto(frame_lat, frame_sup, medidas_lat, medidas_sup, estavel)
+
             display_lat = _anotar(frame_lat, mask_lat, medidas_lat, estavel)
             display_sup = _anotar(frame_sup, mask_sup, medidas_sup, estavel)
             ok_lat, buf_lat = cv2.imencode(".jpg", display_lat)
@@ -130,6 +150,90 @@ class PainelState:
                 )
 
             time.sleep(_INTERVALO_LOOP_S)
+
+    # ---------- auto-aprimoramento ----------
+    def _iniciar_sincronizador(self) -> Sincronizador | None:
+        """Liga o envio ao servidor de treino se o .env tiver endereço e token."""
+        url = os.environ.get("PESOBOI_SERVIDOR_URL", "").strip()
+        token = os.environ.get("PESOBOI_SERVIDOR_TOKEN", "").strip()
+        if not (url and token):
+            return None
+        modelo = self.config["model"]
+        destinos = {"modelo_peso_boi.json": Path(modelo["weight_regressor"])}
+        if modelo.get("correcao_medidas"):
+            destinos["correcao_medidas.json"] = Path(modelo["correcao_medidas"])
+        return Sincronizador(
+            url, token, self.csv_path, self.imagens_dir, destinos,
+            ao_atualizar_modelo=self.recarregar_modelo,
+            intervalo_s=float(self.config.get("servidor_treino", {}).get("intervalo_s", 300)),
+        ).iniciar()
+
+    def recarregar_modelo(self):
+        """Chamado quando chega versão nova do servidor: passa a valer na
+        próxima medida, sem reiniciar o painel."""
+        self.predictor = WeightPredictor(
+            self.config["model"]["weight_regressor"],
+            self.config["model"].get("correcao_medidas"),
+        )
+
+    def lembrar_animal(self, brinco: str | None):
+        """O app avisa qual boi está no tronco (ao pedir a medida ou gravar o
+        peso da balança). A captura automática usa esse brinco."""
+        if brinco:
+            self._animal_atual = (str(brinco).strip(), time.monotonic())
+
+    def _brinco_valido(self) -> str | None:
+        atual = getattr(self, "_animal_atual", None)
+        if atual and time.monotonic() - atual[1] <= self._validade_brinco_s:
+            return atual[0]
+        return None
+
+    def _talvez_capturar_auto(self, frame_lat, frame_sup, medidas_lat, medidas_sup, estavel):
+        agora = time.monotonic()
+        tem_animal = medidas_lat is not None and medidas_sup is not None
+        if self._passagem_capturada:
+            self._quadros_sem_animal = 0 if tem_animal else self._quadros_sem_animal + 1
+            self._movimento_desde = None if estavel else (self._movimento_desde or agora)
+            saiu = self._quadros_sem_animal >= _QUADROS_SEM_ANIMAL_FIM_PASSAGEM
+            mexeu = self._movimento_desde is not None and agora - self._movimento_desde >= _MOVIMENTO_FIM_PASSAGEM_S
+            if saiu or mexeu:
+                self._passagem_capturada = False
+                # Brinco informado antes desta captura era deste boi: não
+                # pode ir para o próximo.
+                if self._animal_atual and self._animal_atual[1] <= self._ultima_captura_em:
+                    self._animal_atual = None
+            return
+        if not (tem_animal and estavel) or agora - self._ultima_auto < self._auto_intervalo_s:
+            return
+        calib_lat = self.config["calibration"]["lateral"]
+        calib_sup = self.config["calibration"]["superior"]
+        if _calibracao_padrao(calib_lat) or _calibracao_padrao(calib_sup):
+            return  # medida sem calibração não serve para treino
+
+        features = montar_vetor_features(medidas_lat, medidas_sup)
+        meta = {
+            "animal_id": self._brinco_valido(),
+            "origem_amostra": "AUTO",
+            "peso_estimado_kg": round(self.predictor.predizer(features), 1),
+            "metodo_estimativa": self.predictor.metodo,
+        }
+        try:
+            resultado = capturar_amostra(frame_lat, frame_sup, self.segmenter, calib_lat, calib_sup,
+                                         self.imagens_dir, self.csv_path, None, meta)
+        except OSError as e:  # disco cheio etc.: não derruba o vídeo
+            print(f"[auto_captura] falhou: {e}")
+            return
+        self._ultima_auto = agora
+        if resultado is not None:
+            self._passagem_capturada = True
+            self._ultima_captura_em = agora
+            self._quadros_sem_animal = 0
+            self._movimento_desde = None
+
+    def status_servidor(self) -> dict:
+        if self.sincronizador is None:
+            return {"ativo": False, "motivo": "PESOBOI_SERVIDOR_URL/TOKEN não configurados no .env"}
+        return {"ativo": True, **self.sincronizador.status}
 
     def jpeg_lateral(self) -> bytes | None:
         with self._lock:
@@ -154,6 +258,7 @@ class PainelState:
                 "no painel antes de coletar amostras de treino."
             )
 
+        self.lembrar_animal((meta or {}).get("animal_id"))
         frames = self._aguardar_estavel(_ESPERA_ESTAVEL_S)
         if frames is None:
             raise CapturaRecusada("Animal em movimento: amostra não gravada.")
@@ -180,13 +285,14 @@ class PainelState:
                 return None
             time.sleep(0.1)
 
-    def medir_peso(self) -> dict | None:
+    def medir_peso(self, animal_id: str | None = None) -> dict | None:
         """Estima o peso a partir dos frames mais recentes das duas câmeras,
         sem gravar nada em disco/CSV (diferente de capturar(), que é para
         coleta de dataset). Usado pelo endpoint que o app aciona sob demanda
         (seja o painel rodando numa VPS na nuvem, seja num notebook na rede
         local do curral — o endpoint é o mesmo nos dois casos, só muda pra
         qual IP o app aponta)."""
+        self.lembrar_animal(animal_id)
         with self._lock:
             frame_lat, frame_sup = self._frame_lat, self._frame_sup
         if frame_lat is None or frame_sup is None:
@@ -250,6 +356,8 @@ class PainelState:
         self.cams = None  # sinaliza pro _loop_com_reconexao sair e reconectar
 
     def parar(self):
+        if self.sincronizador is not None:
+            self.sincronizador.parar()
         self._running = False
         self._thread.join(timeout=2)
         if self.cams is not None:

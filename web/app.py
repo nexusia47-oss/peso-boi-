@@ -114,7 +114,9 @@ def obter_config():
 
 
 class MedicaoRequest(BaseModel):
-    animal_id: str | None = None  # opcional: só ecoado de volta, não persistido aqui
+    # Opcional. Ecoado de volta e lembrado como "boi no tronco" para a
+    # captura automática (ver web/state.py).
+    animal_id: str | None = None
 
 
 @app.post("/api/medir", dependencies=[Depends(exigir_token)])
@@ -124,7 +126,7 @@ def medir(req: MedicaoRequest = MedicaoRequest()):
     o app chamar sob demanda — funciona igual rodando na nuvem (VPS) ou
     numa rede local (notebook no curral), só muda o IP/endpoint que o app
     chama."""
-    resultado = get_estado().medir_peso()
+    resultado = get_estado().medir_peso(req.animal_id)
     if resultado is None:
         raise HTTPException(
             status_code=422,
@@ -165,6 +167,7 @@ def capturar(req: CapturaRequest):
         "animal_id": req.animal_id, "raca": req.raca, "sexo": req.sexo, "origem_peso": origem,
         "perimetro_toracico_fita_cm": req.perimetro_toracico_cm,
         "comprimento_fita_cm": req.comprimento_cm,
+        "origem_amostra": "MANUAL",
     }
     try:
         resultado = get_estado().capturar(req.peso_real_kg, meta)
@@ -227,3 +230,20 @@ def atualizar_cameras(req: CamerasRequest):
 
     get_estado().reconectar_cameras(updates)
     return {"ok": True, "campos_atualizados": list(updates.keys())}
+
+
+class AnimalAtualRequest(BaseModel):
+    animal_id: str = Field(min_length=1, max_length=64)
+
+
+@app.post("/api/animal_atual", dependencies=[Depends(exigir_token)])
+def animal_atual(req: AnimalAtualRequest):
+    """Informa o brinco do boi que entrou no tronco (painel ou leitor RFID)."""
+    get_estado().lembrar_animal(req.animal_id)
+    return {"ok": True}
+
+
+@app.get("/api/servidor")
+def servidor_treino():
+    """Situação do envio ao servidor de treino e da versão do modelo."""
+    return get_estado().status_servidor()

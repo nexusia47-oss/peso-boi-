@@ -60,3 +60,17 @@ output:
 dataset:
   csv_path: "data/dataset_pesagem.csv"
   images_dir: "data/imagens"
+
+# Captura automática: cada vez que um boi para no tronco (as duas câmeras
+# estáveis e vendo o animal), grava fotos + medidas + peso estimado, com o
+# brinco que o app informou. Só funciona com as câmeras calibradas.
+auto_captura:
+  ativo: true
+  intervalo_min_s: 15      # nunca duas capturas automáticas em menos que isso
+  validade_brinco_s: 300   # brinco informado pelo app vale por até 5 min
+
+# Envio das amostras ao servidor de treino e download do modelo aprovado.
+# Endereço e token ficam no .env (PESOBOI_SERVIDOR_URL e
+# PESOBOI_SERVIDOR_TOKEN); sem eles, nada é enviado.
+servidor_treino:
+  intervalo_s: 300

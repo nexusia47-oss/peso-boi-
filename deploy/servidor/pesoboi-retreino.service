@@ -1,0 +1,20 @@
+# Um ciclo de auto-aprimoramento (src/retreino.py). Disparado pelo timer.
+[Unit]
+Description=PesoBoi - retreino automático
+
+[Service]
+Type=oneshot
+User=pesoboi
+Group=pesoboi
+WorkingDirectory=/opt/pesoboi/app
+EnvironmentFile=/opt/pesoboi/config/.env
+ExecStart=/opt/pesoboi/venv/bin/python -m servidor.retreinar
+# Treino não pode atrapalhar os outros sistemas do servidor.
+Nice=15
+CPUQuota=400%
+MemoryMax=3G
+NoNewPrivileges=true
+ProtectSystem=strict
+ProtectHome=true
+PrivateTmp=true
+ReadWritePaths=/opt/pesoboi/dados

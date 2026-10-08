@@ -3,13 +3,13 @@ entre tools/collect_dataset.py (CLI) e web/app.py (painel), pra não ter duas
 implementações que podem divergir."""
 import csv
 import time
+import uuid
 from pathlib import Path
 
 import cv2
 
 from src.features import medir_vista, montar_vetor_features
 from src.heuristic_weight import medidas_imagem
-from src.segmentation import BoiSegmenter
 
 CSV_COLUMNS = [
     "timestamp",
@@ -37,6 +37,14 @@ CSV_COLUMNS = [
     # imagem; ver src/train_morfometria.py). Vazias quando não medidas.
     "perimetro_toracico_fita_cm",
     "comprimento_fita_cm",
+    # Identidade da amostra no envio ao servidor (o reenvio não duplica).
+    "amostra_id",
+    # AUTO (boi parou no tronco), PAINEL ou APP (pedido de alguém).
+    "origem_amostra",
+    # O que o sistema estimou na hora: serve para acompanhar o erro real
+    # quando o peso de balança chegar depois. Nunca vira gabarito.
+    "peso_estimado_kg",
+    "metodo_estimativa",
 ]
 
 # Pesos fora disso são erro de digitação/leitura (bezerro recém-nascido ~25 kg,
@@ -57,8 +65,13 @@ def garantir_csv(csv_path: Path):
     csv_path.parent.mkdir(parents=True, exist_ok=True)
     if csv_path.exists():
         with open(csv_path, "r", newline="", encoding="utf-8") as f:
-            cabecalho = next(csv.reader(f), None)
+            linhas = list(csv.reader(f))
+        cabecalho = linhas[0] if linhas else None
         if cabecalho == CSV_COLUMNS:
+            return
+        if cabecalho and CSV_COLUMNS[: len(cabecalho)] == cabecalho:
+            # Versão anterior deste mesmo formato: só faltam colunas no fim.
+            _completar_colunas(csv_path, linhas)
             return
         # Formato antigo: guarda de lado em vez de misturar colunas.
         csv_path.rename(csv_path.with_name(f"{csv_path.stem}.antigo-{int(time.time())}.csv"))
@@ -66,10 +79,25 @@ def garantir_csv(csv_path: Path):
         csv.writer(f).writerow(CSV_COLUMNS)
 
 
+def _completar_colunas(csv_path: Path, linhas: list[list[str]]):
+    i_id = CSV_COLUMNS.index("amostra_id")
+    corpo = []
+    for linha in linhas[1:]:
+        linha = linha + [""] * (len(CSV_COLUMNS) - len(linha))
+        linha[i_id] = linha[i_id] or uuid.uuid4().hex
+        corpo.append(linha)
+    tmp = csv_path.with_suffix(".tmp")
+    with open(tmp, "w", newline="", encoding="utf-8") as f:
+        w = csv.writer(f)
+        w.writerow(CSV_COLUMNS)
+        w.writerows(corpo)
+    tmp.replace(csv_path)
+
+
 def capturar_amostra(
     frame_lat,
     frame_sup,
-    segmenter: BoiSegmenter,
+    segmenter: "BoiSegmenter",
     calib_lat: dict,
     calib_sup: dict,
     imagens_dir: Path,
@@ -80,7 +108,8 @@ def capturar_amostra(
     """Segmenta, mede, salva as imagens e grava uma linha no CSV.
     peso_real: None quando só as medidas de fita foram tomadas (sem balança).
     meta: animal_id, raca, sexo, origem_peso, perimetro_toracico_fita_cm,
-    comprimento_fita_cm (opcionais).
+    comprimento_fita_cm, origem_amostra, peso_estimado_kg, metodo_estimativa
+    (opcionais).
     Retorna um dict com os dados salvos, ou None se a captura falhou
     (segmentação/medição não conseguiu isolar o animal)."""
     mask_lat = segmenter.segment(frame_lat)
@@ -94,7 +123,8 @@ def capturar_amostra(
         return None
 
     features = montar_vetor_features(medidas_lat, medidas_sup)
-    meta = {k: str(v or "") for k, v in (meta or {}).items()}
+    meta = {k: "" if v is None else str(v) for k, v in (meta or {}).items()}
+    amostra_id = uuid.uuid4().hex
 
     ts = int(time.time() * 1000)  # ms: evita colisão de nome se duas capturas caírem no mesmo segundo
     arq_lat = imagens_dir / f"{ts}_lateral.jpg"
@@ -124,11 +154,16 @@ def capturar_amostra(
                 _cm_por_px(calib_sup),
                 meta.get("perimetro_toracico_fita_cm", ""),
                 meta.get("comprimento_fita_cm", ""),
+                amostra_id,
+                meta.get("origem_amostra", ""),
+                meta.get("peso_estimado_kg", ""),
+                meta.get("metodo_estimativa", ""),
             ]
         )
 
     return {
         "timestamp": ts,
+        "amostra_id": amostra_id,
         "arquivo_lateral": arq_lat.name,
         "arquivo_superior": arq_sup.name,
         **features,

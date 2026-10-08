@@ -146,15 +146,20 @@
     <button class="secundario" onclick="salvarCameras()">Salvar e reconectar</button>
     <div id="msg-cameras" class="msg"></div>
   </div>
+
+  <div class="card">
+    <h3>🧠 Aprendizado (servidor)</h3>
+    <div id="servidor-info" class="msg">Carregando...</div>
+  </div>
 </div>
 
 <div class="historico-wrap">
   <h3 style="margin:0 0 10px;">📋 Histórico de pesagens</h3>
   <table>
     <thead>
-      <tr><th>Quando</th><th>Brinco</th><th>Perímetro (imagem / fita)</th><th>Comprimento (imagem / fita)</th><th>Peso real</th></tr>
+      <tr><th>Quando</th><th>Tipo</th><th>Brinco</th><th>Perímetro (imagem / fita)</th><th>Comprimento (imagem / fita)</th><th>Estimado</th><th>Peso real</th></tr>
     </thead>
-    <tbody id="tabela-historico"><tr><td colspan="5">Carregando...</td></tr></tbody>
+    <tbody id="tabela-historico"><tr><td colspan="7">Carregando...</td></tr></tbody>
   </table>
 </div>
 
@@ -397,7 +402,7 @@ async function carregarHistorico() {
     const linhas = await resp.json();
     const corpo = document.getElementById('tabela-historico');
     if (!linhas.length) {
-      corpo.innerHTML = '<tr><td colspan="5">Nenhuma amostra registrada ainda.</td></tr>';
+      corpo.innerHTML = '<tr><td colspan="7">Nenhuma amostra registrada ainda.</td></tr>';
       return;
     }
     const valor = (v, unidade) => (v === undefined || v === null || v === '') ? '—'
@@ -407,14 +412,40 @@ async function carregarHistorico() {
       const quando = new Date(parseInt(l.timestamp)).toLocaleTimeString('pt-BR');
       return `<tr>
         <td>${quando}</td>
+        <td>${l.origem_amostra === 'AUTO' ? 'automática' : 'manual'}</td>
         <td>${texto(l.animal_id)}</td>
         <td>${valor(l.perimetro_imagem_cm, 'cm')} / ${valor(l.perimetro_toracico_fita_cm, 'cm')}</td>
         <td>${valor(l.comp_lateral_cm, 'cm')} / ${valor(l.comprimento_fita_cm, 'cm')}</td>
+        <td>${valor(l.peso_estimado_kg, 'kg')}</td>
         <td><strong>${valor(l.peso_real_kg, 'kg')}</strong></td>
       </tr>`;
     }).join('');
   } catch (e) {
     // silencioso: próxima atualização tenta de novo
+  }
+}
+
+async function carregarServidor() {
+  const el = document.getElementById('servidor-info');
+  try {
+    const s = await (await fetch('/api/servidor')).json();
+    const esc = v => String(v ?? '—').replace(/[&<>"']/g, c => `&#${c.charCodeAt(0)};`);
+    if (!s.ativo) { el.innerHTML = 'Desligado: ' + esc(s.motivo); return; }
+    const srv = s.servidor || {};
+    const atual = srv.versao_atual;
+    const m = (atual && atual.metricas) || {};
+    const ciclo = (srv.ultimos_ciclos || [])[0];
+    el.innerHTML = [
+      s.online === null ? 'Conectando...' : (s.online ? '🟢 Servidor alcançável' : '🔴 Sem conexão (as amostras esperam na fila)'),
+      `Na fila do notebook: <strong>${esc(s.pendentes)}</strong> amostra(s)`,
+      `No servidor: ${esc(srv.amostras_recebidas)} amostra(s)`,
+      atual ? `Modelo em uso: <strong>${esc(s.versao_local)}</strong> · erro médio ${esc(m.mae_kg)} kg · ${esc(m.dentro_1_arroba_pct)}% dentro de 1 @ (${esc(m.n_animais)} bois)`
+            : 'Ainda sem modelo aprovado: usando a fórmula',
+      ciclo ? `Último retreino: ${esc(ciclo.quando)} · ${esc(ciclo.modelo || ciclo.resultado)}` : '',
+      s.erro ? `Último erro: ${esc(s.erro)}` : '',
+    ].filter(Boolean).join('<br>');
+  } catch (e) {
+    el.textContent = 'Não foi possível ler o estado.';
   }
 }
 
@@ -425,6 +456,8 @@ atualizarStatus();
 carregarHistorico();
 setInterval(atualizarStatus, 1500);
 setInterval(carregarHistorico, 5000);
+carregarServidor();
+setInterval(carregarServidor, 15000);
 </script>
 </body>
 </html>

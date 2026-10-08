@@ -1,0 +1,11 @@
+# De hora em hora; sem amostra nova, o ciclo termina em segundos.
+[Unit]
+Description=PesoBoi - retreino de hora em hora
+
+[Timer]
+OnCalendar=hourly
+RandomizedDelaySec=300
+Persistent=true
+
+[Install]
+WantedBy=timers.target

@@ -1,0 +1,22 @@
+# Servidor de treino do PesoBoi (docs/servidor.md).
+# Instala em /etc/systemd/system/. Roda como o usuário de sistema "pesoboi".
+[Unit]
+Description=PesoBoi - servidor de treino (recebe amostras, entrega modelo)
+After=network.target
+
+[Service]
+User=pesoboi
+Group=pesoboi
+WorkingDirectory=/opt/pesoboi/app
+EnvironmentFile=/opt/pesoboi/config/.env
+ExecStart=/opt/pesoboi/venv/bin/uvicorn servidor.app:app --host 127.0.0.1 --port 8200 --workers 1
+Restart=on-failure
+RestartSec=5
+NoNewPrivileges=true
+ProtectSystem=strict
+ProtectHome=true
+PrivateTmp=true
+ReadWritePaths=/opt/pesoboi/dados
+
+[Install]
+WantedBy=multi-user.target
