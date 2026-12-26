@@ -5,8 +5,10 @@ rodando num notebook na rede local do curral, sem internet. Conversa com o
 app DatumAgro (botão "Pesar via câmera" e coleta de treino na Pesagem no
 Tronco).
 
-**Status:** protótipo. Sem modelo treinado; o peso vem da fórmula de
-Schaeffer com medidas da imagem. **Precisão ainda não medida**: ver
+**Status:** protótipo. Existe um detector customizado treinado com imagens
+reais do tronco (v10, 07/11/2026 — ver `docs/campo-e-treino.md`), mas
+**nenhum modelo de peso treinado ainda**: o peso continua vindo da fórmula
+de Schaeffer com medidas da imagem. **Precisão ainda não medida**: ver
 `docs/precisao.md`.
 
 Stack: Python 3.12, OpenCV, YOLOv8-seg (ultralytics), XGBoost, FastAPI/uvicorn.
@@ -31,6 +33,7 @@ Painel: `http://IP-DO-NOTEBOOK:8000`.
 | Entender as peças e as rotas | `docs/arquitetura.md` |
 | Instalar, calibrar, coletar, treinar, fazer backup, trocar de notebook | `docs/operacao.md` |
 | O que falta / está frágil | `docs/debitos.md` |
+| Testes de campo, fix de rede RTSP, histórico de treino do detector (v1-v10) | `docs/campo-e-treino.md` |
 
 Testes: `.venv/bin/python -m unittest discover -s tests -t .` (37, passando em
 08/10/2026 com Python 3.14).
