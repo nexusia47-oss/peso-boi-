@@ -61,3 +61,19 @@ def carregar_correcao(caminho: str | None) -> dict | None:
     if not caminho or not Path(caminho).exists():
         return None
     return json.loads(Path(caminho).read_text(encoding="utf-8"))
+
+
+def estimar_peso_vista_unica(largura_cm: float, altura_cm: float) -> float:
+    """Estimativa BEM grosseira usando só 1 câmera (sem a vista superior).
+
+    Sem a vista de cima não há nenhuma medida real de largura corporal —
+    aqui ela é CHUTADA como uma fração fixa (0.45) da altura lateral, só
+    para ter algum número na tela durante teste de campo com 1 câmera só.
+    Esse fator 0.45 não foi medido nem validado em nenhum boi real: é só um
+    palpite de proporção corporal pra não deixar a conta sem nenhum valor de
+    largura. Troque para estimar_peso_schaeffer() (com as duas câmeras) ou
+    para o XGBoost assim que a segunda câmera estiver disponível — não use
+    este número para decisão real (dose de remédio, venda, etc.)."""
+    largura_corporal_chutada_cm = altura_cm * 0.45
+    perimetro_toracico_cm = _perimetro_elipse_cm(altura_cm / 2, largura_corporal_chutada_cm / 2)
+    return (perimetro_toracico_cm ** 2) * largura_cm / 10838

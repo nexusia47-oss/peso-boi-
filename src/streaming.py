@@ -9,12 +9,21 @@ a internet via IP público/VPN), quedas transitórias de conexão são esperadas
 A thread detecta falhas seguidas e reabre a conexão automaticamente.
 """
 import logging
+import os
 import threading
 import time
 
 import cv2
 
 logger = logging.getLogger(__name__)
+
+# RTSP por UDP (padrão do FFmpeg) perde os pacotes de vídeo nessa rede: a
+# conexão "abre" (handshake de controle por TCP funciona) mas read() nunca
+# recebe frame, até travar nos 30s de timeout interno do OpenCV. Forçar TCP
+# resolve (confirmado em campo 2026-11-07: abria em 30-60s e falhava -> com
+# isso, abre e lê em ~1.5s). Precisa estar setado antes do primeiro
+# cv2.VideoCapture(...) do processo.
+os.environ.setdefault("OPENCV_FFMPEG_CAPTURE_OPTIONS", "rtsp_transport;tcp")
 
 _FALHAS_PARA_RECONECTAR = 10  # ~5s de falha seguida (0.5s de sleep por falha)
 _RECONNECT_BACKOFF_S = 3
